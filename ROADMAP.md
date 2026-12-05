@@ -1,0 +1,64 @@
+# poker-sim roadmap
+
+Branch `poker-sim` in `mpsoto/portfolio-simulation`. Folder is self-contained; nothing on `main` depends on it.
+
+## Done
+- Python engine, lesson picker, Manim video replay (`run.py`, `replay/scene.py`)
+- Web replayer (`web/`): JS engine port (`engine.js`, `node --test web/engine.test.js`), quiz-first decisions,
+  KaTeX math, floating equity / pot-odds badges and chip deltas on the table, hindsight chart, "Deal a new hand",
+  opening quote screen. Build with `python3 web/build.py`.
+
+## 1. Numbers floating on the card interface
+Goal: the math lives on the table, not in a side panel, so the phone layout is one screen.
+- Badges anchored to objects: equity next to hero cards, "needed %" next to the pot, bet size on the chips
+  pushed in, villain range width as a shaded arc behind his cards. (First version shipped.)
+- Each number animates from the object it describes (pot odds grows out of the bet, equity bar fills from hero cards),
+  then collapses into a small chip that stays visible for the street.
+- Tap a badge to expand the formula in a bottom sheet (KaTeX), instead of a permanent panel.
+- Move rendering from SVG strings to a scene graph (PixiJS or a small canvas layer) once animations stack up.
+
+## 2. Making the villain realistic: where the data comes from
+- Public hand histories, checking each licence first: the IRC Poker Database (University of Alberta),
+  the Pluribus hands released with Brown and Sandholm's 2019 Science paper, and the PHH dataset project.
+- Fit player archetypes from those hands: VPIP, PFR, 3-bet %, c-bet %, fold to c-bet, aggression factor, by position
+  and stack depth. Each villain profile is a vector of those stats; the bot samples actions to match them.
+- Stronger baseline: a solver-approximated villain (CFR on abstracted games via OpenSpiel) to play "GTO-ish",
+  then deviate toward an archetype's leaks.
+- Our own data: log every user decision (anonymous, on device by default) so lessons target the user's leaks.
+- Validate: a villain is "realistic" when its stats over 10k simulated hands match the archetype within tolerance.
+
+## 3. Beginner to expert
+Levels gate both content and opponents:
+1. Hand rankings and pot odds (equity given exactly, choose call/fold)
+2. Preflop ranges by position (Anki-style spaced repetition of chart spots)
+3. Equity vs ranges, outs and the rule of 2 and 4
+4. Bet sizing and board texture
+5. Range construction, balance, bluff frequencies (vs solver-ish villain)
+6. Exploitation: identify the archetype from stats, adjust
+- Each level: short lesson, 20-50 drill spots scored by EV loss, then a mini session vs a matching villain.
+- Advance when EV loss per decision is under a threshold over a rolling window; spaced repetition brings back
+  missed spots. The hindsight chart becomes the review screen after each session.
+
+## 4. Chips that replenish through lessons
+- Play-money only: one non-redeemable currency, never sold, never cashed out. This keeps it a training game
+  (Oklahoma banned dual-currency sweepstakes play from Nov 1, 2026), so no purchase or prize path should ever exist.
+- Bankroll per level, with stakes tied to level. Busting does not end progress: completing that level's lessons or a
+  drill set with a passing score refills to a floor amount, scaled to the level.
+- Daily cap on refills from repeated easy lessons, so the bankroll still reflects decision quality.
+- State must persist across devices, so it needs a backend (accounts + a small DB); localStorage only for a demo.
+
+## 5. Smooth, real card-game feel on a phone
+- PWA first (installable, offline, full screen), then wrap with Capacitor for app stores if wanted.
+- Portrait table layout, thumb-zone action buttons (fold / call / raise with a bet slider), haptics on deal and bet.
+- Animations on transform and opacity only, 60 fps; a sprite sheet or one SVG symbol set for cards; preload fonts.
+- Run equity Monte Carlo in a Web Worker so the UI never blocks; later compile the evaluator to WASM.
+- Sound off by default; respect reduced motion.
+
+## 6. Opening quotes
+- Shipped: a random quote on the opening screen, tap to deal in.
+- Rule: every quote needs a source and stays short. Paraphrased recollections are labelled as such
+  (the von Neumann lines come from Bronowski's recollection, not von Neumann's own writing).
+- Next: move quotes to `web/quotes.json`, show one between levels tied to the lesson topic.
+
+## Next slice
+Hero plays live (the user makes each decision in a fresh simulated hand instead of a bot), with the chip bankroll.

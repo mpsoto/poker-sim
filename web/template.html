@@ -29,13 +29,27 @@ h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0 0 4px;font-weight:60
 .hands{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px}
 .hands button{flex:none;background:#14181d;border:1px solid var(--line);border-radius:10px;padding:8px 12px;text-align:left;max-width:280px;min-height:44px}
 .hands button[aria-pressed=true]{border-color:var(--blue);background:#10202a}
-.hands b{display:block;font-size:15px}.hands span{font-size:13px;color:var(--mute)}
+.hands b{display:block;font-size:15px}
+.dealbtn{margin-top:10px;min-height:44px;border-radius:10px;border:1px solid var(--yel);background:#1d1d0c;color:var(--yel);padding:0 16px}
+.floaty{animation:floatup 1.2s ease-out forwards}
+@keyframes floatup{from{opacity:1;transform:translateY(0)}to{opacity:0;transform:translateY(-26px)}}
+.badge{animation:deal .5s ease-out}.hands span{font-size:13px;color:var(--mute)}
 </style>
+<style>
+.splash{position:fixed;inset:0;z-index:10;background:radial-gradient(ellipse at 50% 40%,#123234,#0b0d10 70%);display:grid;place-items:center;padding:24px;cursor:pointer;transition:opacity .5s}
+.splash.gone{opacity:0;pointer-events:none}
+.splash figure{margin:0;max-width:620px;text-align:center}
+.splash blockquote{font-size:clamp(22px,4.4vw,34px);line-height:1.25;margin:0 0 14px;animation:deal .8s ease-out}
+.splash figcaption{color:var(--mute);font-size:15px}
+.splash .tap{margin-top:34px;color:var(--blue);font-size:15px}
+</style>
+<div class="splash" id="splash" role="dialog" aria-label="Opening quote"><figure><blockquote id="qt"></blockquote><figcaption id="qa"></figcaption><p class="tap">Tap anywhere to deal in</p></figure></div>
 <header>
   <h1>Hand replay</h1>
   <p class="sub">Step through a simulated hand. At each of your decisions, make your call first, then see the math: equity against his range, the price the pot offers, and what was really true.</p>
   <div class="hands" id="hands" role="group" aria-label="Choose a hand"></div>
-  <p class="sub" style="font-size:13px;margin-top:6px">Hands come from a 200-hand simulated session against a rule-based opponent.</p>
+  <button id="deal" class="dealbtn">Deal a new hand</button>
+  <p class="sub" style="font-size:13px;margin-top:6px">The first five hands come from a 200-hand simulated session against a rule-based opponent; new hands are simulated in your browser.</p>
 </header>
 
 <style>
@@ -100,6 +114,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;pad
 </section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script>__ENGINE__</script>
 <script>
 {
 const HANDS = __DATA__;
@@ -128,7 +143,7 @@ function stateAt(n){
   for (let j=1; j<=n; j++){
     const x = steps[j];
     if (x.t==="deal"){ st.board = nb[x.street]; st.street = x.street; st.act = {hero:"",villain:""}; if (j===n) st.fresh = x.street; }
-    if (x.t==="act"){ st.pot = x.e.pot; st.act[x.e.a] = verb(x.e); }
+    if (x.t==="act"){ if (j===n) st.delta = +(x.e.pot - st.pot).toFixed(2); st.pot = x.e.pot; st.act[x.e.a] = verb(x.e); }
     if (x.t==="end") st.reveal = H.result.showdown;
   }
   return st;
@@ -158,6 +173,13 @@ function drawTable(st){
   out.push(`<text x="${cx}" y="202" text-anchor="middle" font-size="17" fill="var(--ink)">Pot ${st.pot} bb</text>`);
   out.push(`<text x="${cx}" y="228" text-anchor="middle" font-size="15" fill="var(--blue)">${esc(st.act.hero)}</text>`);
   H.hero.forEach((c,i) => out.push(cardSVG(c, cx-40+i*42, 240, true)));
+  if (st.delta > 0) out.push(`<text class="floaty" x="${cx+62}" y="202" font-size="16" font-weight="700" fill="var(--yel)">+${st.delta}</text>`);
+  const x = steps[k];
+  if (x.t==="decide" && (answered[H.id+":"+x.i] || timer)){
+    const d = x.d;
+    out.push(`<g class="badge"><rect x="${cx+52}" y="250" width="70" height="34" rx="17" fill="#10202a" stroke="var(--blue)"/><text x="${cx+87}" y="266" text-anchor="middle" font-size="15" font-weight="700" fill="var(--blue)">${Math.round(d.eq*100)}%</text><text x="${cx+87}" y="279" text-anchor="middle" font-size="9" fill="var(--mute)">equity</text></g>`);
+    if (d.req != null) out.push(`<g class="badge"><rect x="${cx+68}" y="180" width="78" height="34" rx="17" fill="#1d1d0c" stroke="var(--yel)"/><text x="${cx+107}" y="196" text-anchor="middle" font-size="15" font-weight="700" fill="var(--yel)">${Math.round(d.req*100)}%</text><text x="${cx+107}" y="209" text-anchor="middle" font-size="9" fill="var(--mute)">needed</text></g>`);
+  }
   out.push(`<text x="${cx}" y="324" text-anchor="middle" font-size="14" fill="var(--blue)">You (button)</text>`);
   $("table").innerHTML = out.join("");
 }
@@ -177,7 +199,7 @@ function drawPanel(){
     if (!ans && !timer){
       const facing = d.call > 0 ? `Villain's bet leaves <strong>${d.call} bb</strong> to call into a <strong>${d.pot} bb</strong> pot.` : `No bet to face. Pot is <strong>${d.pot} bb</strong>.`;
       p.innerHTML = head + `<p>${facing} What do you do?</p><div class="quiz">${options(d).map(o=>`<button data-o="${o}">${o[0].toUpperCase()+o.slice(1)}</button>`).join("")}</div><button class="reveal" data-o="skip">Just show me the math</button>`;
-      p.querySelectorAll("button").forEach(b => b.onclick = () => { answered[key] = b.dataset.o; drawPanel(); });
+      p.querySelectorAll("button").forEach(b => b.onclick = () => { answered[key] = b.dataset.o; render(); });
       return;
     }
     const req = d.req;
@@ -265,8 +287,29 @@ function load(i){
   render();
 }
 
-$("hands").innerHTML = HANDS.map((h,i) => `<button data-i="${i}" aria-pressed="false"><b>Hand #${h.id} &middot; ${h.result.hero_net>0?"+":""}${h.result.hero_net} bb</b><span>${esc(h.lesson)}</span></button>`).join("");
-$("hands").querySelectorAll("button").forEach(b => b.onclick = () => load(+b.dataset.i));
+function drawHands(){ $("hands").innerHTML = HANDS.map((h,i) => `<button data-i="${i}" aria-pressed="false"><b>Hand #${h.id} &middot; ${h.result.hero_net>0?"+":""}${h.result.hero_net} bb</b><span>${esc(h.lesson)}</span></button>`).join("");
+$("hands").querySelectorAll("button").forEach(b => b.onclick = () => load(+b.dataset.i)); }
+drawHands();
+let dealt = 0;
+$("deal").onclick = () => {
+  $("deal").disabled = true; $("deal").textContent = "Dealing...";
+  setTimeout(() => {
+    const h = PokerEngine.playHand(1000 + (++dealt), (Date.now() ^ (dealt * 2654435761)) >>> 0);
+    HANDS.unshift(h); drawHands(); load(0);
+    $("deal").disabled = false; $("deal").textContent = "Deal a new hand";
+  }, 30);
+};
+const QUOTES = [
+  {q:"Real life consists of bluffing, of little tactics of deception.", a:"John von Neumann, as recalled by Jacob Bronowski in The Ascent of Man"},
+  {q:"Chess is not a game.", a:"John von Neumann, as recalled by Jacob Bronowski, on why his theory of games was about bluffing"},
+  {q:"Risk means more things can happen than will happen.", a:"Elroy Dimson, London Business School"},
+  {q:"The theory of probabilities is at bottom nothing but common sense reduced to calculus.", a:"Pierre-Simon Laplace, 1814"},
+];
+const qi = Math.floor(Math.random()*QUOTES.length);
+$("qt").textContent = "\u201C" + QUOTES[qi].q + "\u201D"; $("qa").textContent = "\u2014 " + QUOTES[qi].a;
+const closeSplash = () => $("splash").classList.add("gone");
+$("splash").onclick = closeSplash;
+document.addEventListener("keydown", e => { if (!$("splash").classList.contains("gone")) closeSplash(); }, {once:true});
 $("first").onclick = () => { stop(); go(0); };
 $("prev").onclick = () => { stop(); go(k-1); };
 $("next").onclick = () => { stop(); go(k+1); };

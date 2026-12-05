@@ -1,0 +1,232 @@
+/* Browser port of pokersim (cards, evaluator, equity, bots, play_hand, lesson scoring).
+   Produces hands in the same compact shape as web/hands.json. Works in Node for tests. */
+(function (root) {
+  const RANKS = "23456789TJQKA", SUITS = "shdc";
+  const SB = 0.5, BB = 1, STACK = 100, STREETS = ["preflop", "flop", "turn", "river"], MAX_BETS = 3;
+  const rankOf = c => RANKS.indexOf(c[0]) + 2;
+  const fullDeck = () => { const d = []; for (const r of RANKS) for (const s of SUITS) d.push(r + s); return d; };
+
+  function rng(seed) { // mulberry32
+    let a = seed >>> 0;
+    const f = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    f.int = n => Math.floor(f() * n);
+    f.pick = arr => arr[f.int(arr.length)];
+    f.shuffle = arr => { for (let i = arr.length - 1; i > 0; i--) { const j = f.int(i + 1); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
+    f.sample = (arr, k) => { const a = arr.slice(); for (let i = 0; i < k; i++) { const j = i + f.int(a.length - i); [a[i], a[j]] = [a[j], a[i]]; } return a.slice(0, k); };
+    return f;
+  }
+
+  function straightHigh(set) {
+    if (set.has(14)) set.add(1);
+    let run = 0, best = 0;
+    for (let r = 1; r <= 14; r++) { if (set.has(r)) { run++; if (run >= 5) best = r; } else run = 0; }
+    return best;
+  }
+
+  // Returns a number; higher wins. Category * 15^5 + kickers in base 15.
+  function evaluate(cards) {
+    const ranks = cards.map(rankOf), counts = {}, suits = {};
+    for (let i = 0; i < cards.length; i++) { counts[ranks[i]] = (counts[ranks[i]] || 0) + 1; suits[cards[i][1]] = (suits[cards[i][1]] || 0) + 1; }
+    const enc = (cat, ...k) => { let v = cat; for (let i = 0; i < 5; i++) v = v * 15 + (k[i] || 0); return v; };
+    const fs = Object.keys(suits).find(s => suits[s] >= 5);
+    let fr = null;
+    if (fs) {
+      fr = cards.filter(c => c[1] === fs).map(rankOf).sort((a, b) => b - a);
+      const sf = straightHigh(new Set(fr));
+      if (sf) return enc(8, sf);
+    }
+    const byCount = Object.entries(counts).map(([r, n]) => [+r, n]).sort((a, b) => b[1] - a[1] || b[0] - a[0]);
+    const desc = ranks.slice().sort((a, b) => b - a);
+    if (byCount[0][1] === 4) { const q = byCount[0][0]; return enc(7, q, desc.find(r => r !== q)); }
+    const trips = byCount.filter(x => x[1] >= 3).map(x => x[0]).sort((a, b) => b - a);
+    const pairs = byCount.filter(x => x[1] === 2).map(x => x[0]).sort((a, b) => b - a);
+    if (trips.length && (trips.length > 1 || pairs.length)) return enc(6, trips[0], Math.max(...(trips.length > 1 ? [trips[1]] : []), ...pairs));
+    if (fs) return enc(5, ...fr.slice(0, 5));
+    const st = straightHigh(new Set(ranks));
+    if (st) return enc(4, st);
+    if (trips.length) { const t = trips[0]; return enc(3, t, ...desc.filter(r => r !== t).slice(0, 2)); }
+    if (pairs.length >= 2) { const [h, l] = pairs; return enc(2, h, l, desc.find(r => r !== h && r !== l)); }
+    if (pairs.length) { const p = pairs[0]; return enc(1, p, ...desc.filter(r => r !== p).slice(0, 3)); }
+    return enc(0, ...desc.slice(0, 5));
+  }
+  const CATS = ["High card", "Pair", "Two pair", "Three of a kind", "Straight", "Flush", "Full house", "Four of a kind", "Straight flush"];
+  const describe = cards => CATS[Math.floor(evaluate(cards) / 15 ** 5)];
+
+  function chen(c1, c2) {
+    let [r1, r2] = [rankOf(c1), rankOf(c2)].sort((a, b) => b - a);
+    const base = { 14: 10, 13: 8, 12: 7, 11: 6 }[r1] ?? r1 / 2;
+    if (r1 === r2) return Math.max(5, base * 2);
+    let s = base + (c1[1] === c2[1] ? 2 : 0);
+    const gap = r1 - r2 - 1;
+    s -= ({ 0: 0, 1: 1, 2: 2, 3: 4 })[gap] ?? 5;
+    if (gap <= 1 && r1 < 12) s += 1;
+    return s;
+  }
+  const PCT = (() => {
+    const d = fullDeck(), combos = [];
+    for (let i = 0; i < 52; i++) for (let j = i + 1; j < 52; j++) combos.push([d[i], d[j]]);
+    combos.sort((a, b) => chen(...b) - chen(...a));
+    const m = new Map(); let i = 0;
+    while (i < combos.length) { let j = i; const s = chen(...combos[i]); while (j < combos.length && chen(...combos[j]) === s) j++; for (let k = i; k < j; k++) m.set(key(combos[k]), j / combos.length); i = j; }
+    return m;
+  })();
+  function key(h) { return h[0] < h[1] ? h[0] + h[1] : h[1] + h[0]; }
+  const pct = h => PCT.get(key(h));
+
+  function hasPiece(hole, board) {
+    const br = new Set(board.map(c => c[0]));
+    if (hole[0][0] === hole[1][0] || hole.some(h => br.has(h[0]))) return true;
+    const cards = hole.concat(board);
+    for (const s of SUITS) if (cards.filter(c => c[1] === s).length >= 4 && hole.some(h => h[1] === s)) return true;
+    const rs = new Set(cards.map(rankOf)); if (rs.has(14)) rs.add(1);
+    for (let r = 1; r < 12; r++) if ([0, 1, 2, 3].every(i => rs.has(r + i))) return true;
+    return false;
+  }
+  const rangeLabel = R => `top ${Math.round(R.top * 100)}% of hands` + (R.piece ? ", connected to board" : "");
+  const inRange = (R, hole, board) => pct(hole) <= R.top && (!R.piece || !board.length || hasPiece(hole, board));
+
+  const score = (h, v, b) => { const a = evaluate(h.concat(b)), c = evaluate(v.concat(b)); return a > c ? 1 : a === c ? 0.5 : 0; };
+
+  function exactEquity(hero, vil, board, r) {
+    const used = new Set(hero.concat(vil, board)), rest = fullDeck().filter(c => !used.has(c)), need = 5 - board.length;
+    if (need === 5) { let w = 0; for (let i = 0; i < 3000; i++) w += score(hero, vil, r.sample(rest, 5)); return w / 3000; }
+    let w = 0, n = 0;
+    const rec = (start, picked) => {
+      if (picked.length === need) { w += score(hero, vil, board.concat(picked)); n++; return; }
+      for (let i = start; i < rest.length; i++) { picked.push(rest[i]); rec(i + 1, picked); picked.pop(); }
+    };
+    rec(0, []);
+    return w / n;
+  }
+
+  function equityVsRange(hero, board, R, n, r) {
+    const used = new Set(hero.concat(board)), rest = fullDeck().filter(c => !used.has(c));
+    let cands = [];
+    for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) { const h = [rest[i], rest[j]]; if (inRange(R, h, board)) cands.push(h); }
+    if (!cands.length) for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) cands.push([rest[i], rest[j]]);
+    const need = 5 - board.length; let w = 0;
+    for (let k = 0; k < n; k++) {
+      const v = r.pick(cands), pool = rest.filter(c => c !== v[0] && c !== v[1]);
+      w += score(hero, v, board.concat(r.sample(pool, need)));
+    }
+    return w / n;
+  }
+
+  function vsRandom(hole, r, board = [], n = 400) {
+    const used = new Set(hole.concat(board)), rest = fullDeck().filter(c => !used.has(c)), need = 5 - board.length;
+    let w = 0;
+    for (let k = 0; k < n; k++) { const d = r.sample(rest, 2 + need); w += score(hole, d.slice(0, 2), board.concat(d.slice(2))); }
+    return w / n;
+  }
+
+  const half = x => Math.round(x * 2) / 2;
+  const P = x => Math.round(x * 100) + "%";
+
+  function heroDecide(v, r) {
+    if (v.street === "preflop" && v.myBet === SB && v.oppBet === BB) {
+      const p = pct(v.hole), eq = vsRandom(v.hole, r), req = v.toCall / (v.pot + v.toCall);
+      const m = { eq, rng: "any two cards", pot: v.pot, call: v.toCall, req, evc: null };
+      if (p <= 0.55) return ["raise", 2.5, { ...m, why: `Top ${Math.round(p * 100)}% hand: open-raise from the button.` }];
+      return ["fold", 0, { ...m, why: `Bottom ${Math.round((1 - p) * 100)}% hand: fold the button.` }];
+    }
+    const eq = equityVsRange(v.hole, v.board, v.range, 1200, r);
+    const m = { eq, rng: rangeLabel(v.range), pot: v.pot, call: v.toCall, req: null, evc: null };
+    if (v.toCall > 0) {
+      const req = v.toCall / (v.pot + v.toCall), evc = eq * (v.pot + v.toCall) - v.toCall;
+      Object.assign(m, { req, evc });
+      if (v.canRaise && eq > 0.72 && v.stack > v.toCall) return ["raise", Math.min(half(v.oppBet * 3), v.myBet + v.stack), { ...m, why: `${P(eq)} equity is far above the ${P(req)} needed: raise for value.` }];
+      if (eq >= req) return ["call", v.oppBet, { ...m, why: `${P(eq)} equity beats the ${P(req)} the price demands: call.` }];
+      return ["fold", 0, { ...m, why: `${P(eq)} equity is short of the ${P(req)} needed: fold.` }];
+    }
+    const bet = Math.min(half(Math.max(BB, 0.66 * v.pot)), v.stack);
+    if (eq > 0.6) return ["bet", bet, { ...m, why: `Ahead of most of his range (${P(eq)}): bet ~2/3 pot for value.` }];
+    if (eq < 0.3 && r() < 0.15) return ["bet", bet, { ...m, why: `Only ${P(eq)} at showdown, so a small share of bluffs: bet.` }];
+    return ["check", v.myBet, { ...m, why: `${P(eq)} is a medium hand: check and keep the pot small.` }];
+  }
+
+  function villainDecide(v, r) {
+    if (v.street === "preflop") {
+      const p = pct(v.hole);
+      if (v.toCall === 0) return ["check", v.myBet];
+      if (v.canRaise && p <= 0.08) return ["raise", Math.min(half(v.oppBet * 3), v.myBet + v.stack)];
+      if (p <= 0.55 || (v.toCall <= 1.5 && p <= 0.7)) return ["call", v.oppBet];
+      return ["fold", 0];
+    }
+    const eq = vsRandom(v.hole, r, v.board, 250) + (r() * 0.12 - 0.06);
+    if (v.toCall > 0) {
+      const req = v.toCall / (v.pot + v.toCall);
+      if (v.canRaise && eq > 0.82 && v.stack > v.toCall) return ["raise", Math.min(half(v.oppBet * 3), v.myBet + v.stack)];
+      return eq + 0.05 >= req ? ["call", v.oppBet] : ["fold", 0];
+    }
+    const bet = Math.min(half(Math.max(BB, 0.66 * v.pot)), v.stack);
+    return (eq > 0.62 || r() < 0.1) ? ["bet", bet] : ["check", v.myBet];
+  }
+
+  function playHand(id, seed) {
+    const r = rng(seed), deck = r.shuffle(fullDeck());
+    const hero = deck.slice(0, 2), vil = deck.slice(2, 4), runout = deck.slice(4, 9);
+    const stacks = { hero: STACK - SB, villain: STACK - BB }, R = { top: 1, piece: false };
+    const events = [], decisions = [], truth = [];
+    let potPrev = 0, folded = null, board = [];
+    for (const street of STREETS) {
+      board = { preflop: [], flop: runout.slice(0, 3), turn: runout.slice(0, 4), river: runout }[street];
+      truth.push({ s: street, eq: +exactEquity(hero, vil, board, r).toFixed(3) });
+      let bets, order, nBets;
+      if (street === "preflop") { bets = { hero: SB, villain: BB }; order = ["hero", "villain"]; nBets = 1; }
+      else { bets = { hero: 0, villain: 0 }; order = ["villain", "hero"]; nBets = 0; }
+      if (Math.min(stacks.hero, stacks.villain) <= 0) continue;
+      const acted = new Set(); let turn = 0;
+      for (;;) {
+        const me = order[turn % 2], opp = order[(turn + 1) % 2];
+        const potNow = potPrev + bets.hero + bets.villain;
+        const v = { street, hole: me === "hero" ? hero : vil, board, pot: potNow, toCall: bets[opp] - bets[me], myBet: bets[me], oppBet: bets[opp], stack: stacks[me], canRaise: nBets < MAX_BETS && stacks[opp] > 0, range: { ...R } };
+        let [act, to, m] = me === "hero" ? heroDecide(v, r) : villainDecide(v, r);
+        to = act === "fold" ? 0 : Math.min(to, bets[me] + stacks[me]);
+        const ev = { s: street, a: me, act, to, pot: potNow };
+        events.push(ev);
+        if (m) decisions.push({ ev: events.length - 1, s: street, eq: +m.eq.toFixed(3), req: m.req == null ? null : +m.req.toFixed(3), evc: m.evc == null ? null : +m.evc.toFixed(2), pot: m.pot, call: m.call, rng: m.rng, act, why: m.why, truth: truth[truth.length - 1].eq });
+        if (act === "fold") { folded = me; break; }
+        stacks[me] -= to - bets[me]; bets[me] = to;
+        ev.pot = potPrev + bets.hero + bets.villain;
+        if (act === "bet" || act === "raise") {
+          nBets++; acted.clear(); acted.add(me);
+          if (me === "villain") { if (street === "preflop") R.top = 0.10; else R.piece = true; }
+        } else {
+          acted.add(me);
+          if (me === "villain" && act === "call") { if (street === "preflop") R.top = 0.55; else R.piece = true; }
+          if (acted.size === 2 && bets.hero === bets.villain) break;
+        }
+        turn++;
+      }
+      potPrev += bets.hero + bets.villain;
+      if (folded) break;
+    }
+    const invested = STACK - stacks.hero;
+    let winner, showdown = !folded;
+    if (folded) winner = folded === "hero" ? "villain" : "hero";
+    else { const a = evaluate(hero.concat(runout)), b = evaluate(vil.concat(runout)); winner = a > b ? "hero" : b > a ? "villain" : "split"; }
+    const net = winner === "hero" ? potPrev - invested : winner === "split" ? potPrev / 2 - invested : -invested;
+    const h = { id, seed, hero, villain: vil, runout, events, decisions, truth,
+      result: { winner, showdown, folded, pot: potPrev, hero_net: Math.round(net * 100) / 100,
+        hero_hand: showdown ? describe(hero.concat(runout)) : null, villain_hand: showdown ? describe(vil.concat(runout)) : null } };
+    h.lesson = lessonFor(h)[1] || (folded ? `${folded === "hero" ? "You" : "Villain"} folded ${events[events.length - 1].s}` : "A routine hand");
+    return h;
+  }
+
+  function lessonFor(h) {
+    const post = h.decisions.filter(d => d.s !== "preflop");
+    if (!post.length) return [0, ""];
+    const facing = post.filter(d => d.req != null);
+    const close = facing.length ? Math.min(...facing.map(d => Math.abs(d.eq - d.req))) : 1;
+    const gaps = post.map(d => Math.abs(d.eq - d.truth)), mis = Math.max(...gaps);
+    const s = 0.4 * post.length + (close < 0.08 ? 1.5 * (1 - close / 0.08) : 0) + 2 * mis + Math.min(h.result.pot, 60) / 30 + (h.result.showdown ? 1 : 0);
+    let why;
+    if (close < 0.08) { const d = facing.reduce((a, b) => Math.abs(b.eq - b.req) < Math.abs(a.eq - a.req) ? b : a); why = `Close call on the ${d.s}: ${P(d.eq)} equity vs ${P(d.req)} needed`; }
+    else if (mis > 0.35) { const d = post[gaps.indexOf(mis)]; why = `Range vs reality on the ${d.s}: math said ${P(d.eq)}, the actual hand was ${P(d.truth)}`; }
+    else why = `A ${post.length}-decision hand with a ${Math.round(h.result.pot)}bb pot`;
+    return [s, why];
+  }
+
+  const api = { evaluate, describe, exactEquity, equityVsRange, playHand, lessonFor, rng, pct, CATS };
+  if (typeof module !== "undefined") module.exports = api; else root.PokerEngine = api;
+})(this);
