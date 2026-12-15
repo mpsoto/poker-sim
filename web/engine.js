@@ -2,7 +2,7 @@
    Produces hands in the same compact shape as web/hands.json. Works in Node for tests. */
 (function (root) {
   const RANKS = "23456789TJQKA", SUITS = "shdc";
-  const SB = 0.5, BB = 1, STACK = 100, STREETS = ["preflop", "flop", "turn", "river"], MAX_BETS = 3;
+  const SB = 0.5, BB = 1, STREETS = ["preflop", "flop", "turn", "river"], MAX_BETS = 3;
   const rankOf = c => RANKS.indexOf(c[0]) + 2;
   const fullDeck = () => { const d = []; for (const r of RANKS) for (const s of SUITS) d.push(r + s); return d; };
 
@@ -162,7 +162,28 @@
     return (eq > 0.62 || r() < 0.1) ? ["bet", bet] : ["check", v.myBet];
   }
 
-  function playHand(id, seed) {
+  // What the hero may do, and the fixed size each action is played for (the same sizes the bots use).
+  const legalActions = v => v.toCall > 0 ? (v.canRaise && v.stack > v.toCall ? ["fold", "call", "raise"] : ["fold", "call"]) : (v.stack > 0 ? ["check", "bet"] : ["check"]);
+  function sizeFor(act, v) {
+    if (act === "fold") return 0;
+    if (act === "check") return v.myBet;
+    if (act === "call") return v.oppBet;
+    if (act === "bet") return Math.min(half(Math.max(BB, 0.66 * v.pot)), v.stack);
+    if (v.street === "preflop" && v.myBet === SB && v.oppBet === BB) return Math.min(2.5, v.myBet + v.stack);
+    return Math.min(half(v.oppBet * 3), v.myBet + v.stack);
+  }
+  const round2 = x => Math.floor(x * 100 + 0.5) / 100;
+  // Expected big blinds given up against the better of calling and folding. null when no bet is priced
+  // (a check, a bet, the first raise before the flop). A raise is graded as a call: fold equity is not modelled.
+  const evLoss = (evc, act) => evc == null ? null : round2(Math.max(0, evc) - (act === "fold" ? 0 : evc));
+
+  // opts.choices: the hero's actions so far, in order. The bot still works out the math at every hero decision
+  // (so the same seed deals the same hand), but the action taken is the hero's. When the choices run out the
+  // function returns { pending: true, view } with what the hero can see and no villain cards.
+  // opts.stack: both stacks in big blinds (default 100).
+  function playHand(id, seed, opts = {}) {
+    const live = Array.isArray(opts.choices), STACK = opts.stack == null ? 100 : opts.stack;
+    let nHero = 0;
     const r = rng(seed), deck = r.shuffle(fullDeck());
     const hero = deck.slice(0, 2), vil = deck.slice(2, 4), runout = deck.slice(4, 9);
     const stacks = { hero: STACK - SB, villain: STACK - BB }, R = { top: 1, piece: false };
@@ -181,10 +202,21 @@
         const potNow = potPrev + bets.hero + bets.villain;
         const v = { street, hole: me === "hero" ? hero : vil, board, pot: potNow, toCall: bets[opp] - bets[me], myBet: bets[me], oppBet: bets[opp], stack: stacks[me], canRaise: nBets < MAX_BETS && stacks[opp] > 0, range: { ...R } };
         let [act, to, m] = me === "hero" ? heroDecide(v, r) : villainDecide(v, r);
+        const advice = act; let mine = null;
+        if (me === "hero" && live) {
+          const legal = legalActions(v);
+          if (nHero >= opts.choices.length) return { pending: true, id, seed, stack: STACK, hero, board, events,
+            decisions: decisions.map(({ truth, ...d }) => d),
+            view: { s: street, pot: potNow, call: v.toCall, stack: v.stack, options: legal.map(a => ({ act: a, to: sizeFor(a, v) })) } };
+          mine = { you: opts.choices[nHero++] };
+          if (!legal.includes(mine.you)) throw new Error(`${mine.you} is not allowed here: ${legal.join(", ")}`);
+          mine.loss = evLoss(m.evc, mine.you);
+          act = mine.you; to = sizeFor(act, v);
+        }
         to = act === "fold" ? 0 : Math.min(to, bets[me] + stacks[me]);
         const ev = { s: street, a: me, act, to, pot: potNow };
         events.push(ev);
-        if (m) decisions.push({ ev: events.length - 1, s: street, eq: +m.eq.toFixed(3), req: m.req == null ? null : +m.req.toFixed(3), evc: m.evc == null ? null : +m.evc.toFixed(2), pot: m.pot, call: m.call, rng: m.rng, act, why: m.why, truth: truth[truth.length - 1].eq });
+        if (m) decisions.push({ ev: events.length - 1, s: street, eq: +m.eq.toFixed(3), req: m.req == null ? null : +m.req.toFixed(3), evc: m.evc == null ? null : +m.evc.toFixed(2), pot: m.pot, call: m.call, rng: m.rng, act: advice, why: m.why, truth: truth[truth.length - 1].eq, ...mine });
         if (act === "fold") { folded = me; break; }
         stacks[me] -= to - bets[me]; bets[me] = to;
         ev.pot = potPrev + bets.hero + bets.villain;
@@ -209,6 +241,7 @@
     const h = { id, seed, hero, villain: vil, runout, events, decisions, truth,
       result: { winner, showdown, folded, pot: potPrev, hero_net: Math.round(net * 100) / 100,
         hero_hand: showdown ? describe(hero.concat(runout)) : null, villain_hand: showdown ? describe(vil.concat(runout)) : null } };
+    if (live) { h.live = true; h.stack = STACK; }
     h.lesson = lessonFor(h)[1] || (folded ? `${folded === "hero" ? "You" : "Villain"} folded ${events[events.length - 1].s}` : "A routine hand");
     return h;
   }
@@ -227,6 +260,45 @@
     return [s, why];
   }
 
-  const api = { evaluate, describe, exactEquity, equityVsRange, playHand, lessonFor, rng, pct, CATS };
+  // ---- Play-money bankroll, levels and the lesson drill (pokersim/bankroll.py is the same rules in Python) ----
+  // One currency, never sold and never redeemable. bb: chips per big blind at that level.
+  const LEVELS = [
+    { n: 1, name: "Pot odds", bb: 2 }, { n: 2, name: "Preflop ranges", bb: 4 }, { n: 3, name: "Equity against ranges", bb: 10 },
+    { n: 4, name: "Bet sizing", bb: 20 }, { n: 5, name: "Range construction", bb: 50 }, { n: 6, name: "Exploitation", bb: 100 }];
+  const RULES = { startChips: 400, tableStack: 100, minStack: 10, window: 20, advanceLoss: 0.3, drillSize: 10, drillPass: 8, refillsPerDay: 3 };
+  const newState = () => ({ v: 1, level: 1, chips: RULES.startChips, window: [], hands: 0, refills: { day: "", n: 0 }, live: null });
+  const levelOf = s => LEVELS[s.level - 1];
+  const floorOf = s => RULES.tableStack * levelOf(s).bb;           // a refill tops the bankroll up to one full table stack
+  // Big blinds the hero sits down with: up to 100, never more than the bankroll covers, 0 when under the minimum.
+  function handStack(s) { const bb = Math.floor(s.chips / levelOf(s).bb * 2) / 2; return bb < RULES.minStack ? 0 : Math.min(RULES.tableStack, bb); }
+  // After a hand: move the chips, remember the graded decisions, and go up a level when the last `window` of them
+  // lost `advanceLoss` big blinds or less each on average.
+  function settle(s, heroNet, losses) {
+    const state = { ...s, chips: round2(Math.max(0, s.chips + heroNet * levelOf(s).bb)), window: s.window.concat(losses).slice(-RULES.window), hands: s.hands + 1, live: null };
+    let leveled = false;
+    if (state.level < LEVELS.length && state.window.length === RULES.window && state.window.reduce((a, b) => a + b, 0) / RULES.window <= RULES.advanceLoss) {
+      state.level++; state.window = []; state.chips = Math.max(state.chips, floorOf(state)); leveled = true;
+    }
+    return { state, leveled };
+  }
+  // A drill spot: the pot (with villain's bet in it), the bet to call, and the hero's equity given exactly.
+  function drillSpot(r) {
+    const before = r.pick([4, 6, 8, 10, 12, 15, 20, 30]), call = half(before * r.pick([1 / 3, 1 / 2, 2 / 3, 1, 1.5])), pot = before + call;
+    const side = r() < 0.5 ? -1 : 1, gap = 0.04 + r() * 0.16;
+    const eq = Math.round(Math.min(0.95, Math.max(0.05, call / (pot + call) + side * gap)) * 100) / 100;
+    return { pot, call, eq, answer: drillAnswer(pot, call, eq) };
+  }
+  const drillAnswer = (pot, call, eq) => eq >= call / (pot + call) ? "call" : "fold";
+  // A passed drill set refills the bankroll to the level's floor, a limited number of times a day.
+  function refill(s, correct, day) {
+    const n = s.refills.day === day ? s.refills.n : 0;
+    if (correct < RULES.drillPass) return { state: s, ok: false, why: "score" };
+    if (s.chips >= floorOf(s)) return { state: s, ok: false, why: "full" };
+    if (n >= RULES.refillsPerDay) return { state: s, ok: false, why: "cap" };
+    return { state: { ...s, chips: floorOf(s), refills: { day, n: n + 1 } }, ok: true, why: "" };
+  }
+
+  const api = { evaluate, describe, exactEquity, equityVsRange, playHand, lessonFor, rng, pct, CATS, legalActions, sizeFor, evLoss,
+    LEVELS, RULES, newState, levelOf, floorOf, handStack, settle, drillSpot, drillAnswer, refill };
   if (typeof module !== "undefined") module.exports = api; else root.PokerEngine = api;
 })(this);

@@ -13,6 +13,12 @@ Its own repository since 15 Dec 2026 (it began as a folder on a branch of `mpsot
 - Offline, installable web build (`python3 web/build.py --dist`): vendored KaTeX, manifest, service worker, icons,
   safe-area layout. Capacitor config and a generated `ios/` Xcode project. Not built or run on iOS: `docs/IOS.md`.
 
+- Hero plays live (`web/template.html`, `playHand(id, seed, {choices, stack})` in `web/engine.js`, mirrored by
+  `play_hand(..., choices, stack)` in `pokersim/engine.py`): Play, Replay and Lessons modes on the one screen;
+  each choice graded by expected value given up; a play-money bankroll with six stake levels, a pot-odds drill
+  that refills it (capped per day), and level-up on a rolling window of graded decisions
+  (`pokersim/bankroll.py`). State is in localStorage on the device.
+
 ## 1. Numbers floating on the card interface
 Goal: the math lives on the table, not in a side panel, so the phone layout is one screen.
 - Badges anchored to objects: equity next to hero cards, "needed %" next to the pot, bet size on the chips
@@ -43,6 +49,9 @@ Levels gate both content and opponents:
 - Each level: short lesson, 20-50 drill spots scored by EV loss, then a mini session vs a matching villain.
 - Advance when EV loss per decision is under a threshold over a rolling window; spaced repetition brings back
   missed spots. The hindsight chart becomes the review screen after each session.
+- Shipped: the six levels with stakes, the rolling-window rule (20 graded decisions, 0.3 bb), and the level 1
+  drill (equity given exactly, call or fold). Not yet: lessons for levels 2 to 6, opponents matched to the level,
+  drills scored by EV loss, spaced repetition. Until then every level plays the same game at higher stakes.
 
 ## 4. Chips that replenish through lessons
 - Play-money only: one non-redeemable currency, never sold, never cashed out. This keeps it a training game
@@ -51,6 +60,10 @@ Levels gate both content and opponents:
   drill set with a passing score refills to a floor amount, scaled to the level.
 - Daily cap on refills from repeated easy lessons, so the bankroll still reflects decision quality.
 - State must persist across devices, so it needs a backend (accounts + a small DB); localStorage only for a demo.
+- Shipped: one bankroll, table stack capped by it, bust under 10 big blinds, refill to one table stack for 8 of 10
+  in the drill, 3 refills a day, localStorage. Not yet: a separate bankroll per level, a refill floor that differs
+  from one table stack, a cap that tells easy lessons from hard ones, the backend. The day for the cap is the
+  device's clock, so changing the clock gets round it; that only matters once there is a backend.
 
 ## 5. Smooth, real card-game feel on a phone
 - PWA first (installable, offline, full screen), then wrap with Capacitor for app stores if wanted. (Both set up;
@@ -67,5 +80,7 @@ Levels gate both content and opponents:
 - Next: move quotes to `web/quotes.json`, show one between levels tied to the lesson topic.
 
 ## Next slice
-Hero plays live (the user makes each decision in a fresh simulated hand instead of a bot), with the chip bankroll.
-This is also what the phone app needs before an App Store submission: today it is one screen (see `docs/IOS.md`).
+Content for level 2 (preflop ranges): a chart drill with spaced repetition, and a villain whose preflop play
+matches it (sections 2 and 3). Alongside it, the two gaps live play exposed: the hero is always on the button, and
+bet sizes are fixed, so a bet slider and alternating positions (section 5) come next for the table itself.
+The first build on a Mac (`docs/IOS.md`) can happen at any time and does not depend on either.

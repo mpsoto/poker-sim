@@ -14,7 +14,7 @@ def test_app_opens_on_the_landing_page():
     assert "New to poker? Start here" in " ".join(s.value for s in at.subheader)
     assert "How to Win at Texas Hold'em Poker" in text and "Poker Theory and Analytics" in text
     assert text.index("How to Win at Texas Hold'em Poker") < text.index("Poker Theory and Analytics")
-    assert [t.label for t in at.tabs] == ["Replay a hand", "Simulate a session", "How it works"]
+    assert [t.label for t in at.tabs] == ["Play and replay", "Simulate a session", "How it works"]
     assert not at.metric                                   # nothing is simulated until asked
 
 

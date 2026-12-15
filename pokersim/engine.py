@@ -7,6 +7,7 @@ replay can compare "what the math said" with "what was really going on".
 """
 from __future__ import annotations
 
+import math as _math
 import random
 from dataclasses import dataclass
 
@@ -132,7 +133,47 @@ def mc_vs_hand_random(hole, rng, board=None, n=400):
     return wins / n
 
 
-def play_hand(hand_id: int, seed: int) -> dict:
+def legal_actions(v: View) -> list:
+    """What the hero may do."""
+    if v.to_call > 0:
+        return ["fold", "call", "raise"] if v.can_raise and v.stack > v.to_call else ["fold", "call"]
+    return ["check", "bet"] if v.stack > 0 else ["check"]
+
+
+def size_for(action: str, v: View) -> float:
+    """The fixed size each action is played for (the same sizes the bots use)."""
+    if action == "fold":
+        return 0
+    if action == "check":
+        return v.my_bet
+    if action == "call":
+        return v.opp_bet
+    if action == "bet":
+        return min(r1(max(BB, 0.66 * v.pot)), v.stack)
+    if v.street == "preflop" and v.my_bet == SB and v.opp_bet == BB:
+        return min(2.5, v.my_bet + v.stack)
+    return min(r1(v.opp_bet * 3), v.my_bet + v.stack)
+
+
+def round2(x: float) -> float:
+    return _math.floor(x * 100 + 0.5) / 100  # rounds halves up, as the JavaScript engine does
+
+
+def ev_loss(ev_call, action: str):
+    """Expected big blinds given up against the better of calling and folding. None when no bet is priced
+    (a check, a bet, the first raise before the flop). A raise is graded as a call: fold equity is not modelled."""
+    if ev_call is None:
+        return None
+    return round2(max(0, ev_call) - (0 if action == "fold" else ev_call))
+
+
+def play_hand(hand_id: int, seed: int, choices: list | None = None, stack: float = STACK) -> dict:
+    """Play one hand. With `choices` (the hero's actions so far, in order) the hero bot still works out the math at
+    every hero decision, so the same seed deals the same hand, but the action taken is the hero's. When the choices
+    run out the function returns dict(pending=True, view=...) with what the hero can see and no villain cards.
+    `stack` is both stacks in big blinds."""
+    live, n_hero = choices is not None, 0
+    STACK = stack
     rng = random.Random(seed)
     deck = Deck(rng)
     hero_hole, vil_hole = deck.deal(2), deck.deal(2)
@@ -172,14 +213,29 @@ def play_hand(hand_id: int, seed: int) -> dict:
                         Range(vrange.top_pct, vrange.needs_piece) if me == "hero" else None)
             bot = hero if me == "hero" else villain
             action, to, math = bot.decide(view)
+            advice, mine = action, {}
+            if me == "hero" and live:
+                legal = legal_actions(view)
+                if n_hero >= len(choices):
+                    return dict(pending=True, id=hand_id, seed=seed, stack=STACK, hero=dict(hole=hero_hole),
+                                board=list(board), events=events,
+                                decisions=[{k: x for k, x in d.items() if k != "true_equity"} for d in decisions],
+                                view=dict(street=street, pot=pot_now, to_call=view.to_call, stack=view.stack,
+                                          options=[dict(action=a, to=size_for(a, view)) for a in legal]))
+                action = choices[n_hero]
+                n_hero += 1
+                if action not in legal:
+                    raise ValueError(f"{action} is not allowed here: {', '.join(legal)}")
+                mine = dict(chosen=action, ev_loss=ev_loss(math.get("ev_call"), action))
+                to = size_for(action, view)
             to = min(to, bets[me] + stacks[me]) if action not in ("fold",) else 0
             ev = dict(street=street, actor=me, action=action, to=to, pot_before=pot_now,
                       board=list(board))
             events.append(ev)
             if math is not None:
                 math.update(event=len(events) - 1, street=street, board=list(board),
-                            action=action, amount=to,
-                            true_equity=truth[-1]["true_equity"])
+                            action=advice, amount=to,
+                            true_equity=truth[-1]["true_equity"], **mine)
                 decisions.append(math)
 
             if action == "fold":
@@ -229,6 +285,7 @@ def play_hand(hand_id: int, seed: int) -> dict:
         hero_net = -hero_invested
 
     return dict(
+        **(dict(live=True) if live else {}),
         id=hand_id, seed=seed, blinds=[SB, BB], stack=STACK,
         hero=dict(hole=hero_hole, position="BTN/SB"),
         villain=dict(hole=vil_hole, position="BB"),

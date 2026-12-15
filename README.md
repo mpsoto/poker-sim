@@ -1,7 +1,8 @@
 # poker-sim
 
-A heads-up no-limit hold'em simulator that picks the most instructive hand from a
-session and replays it as a 3Blue1Brown-style (Manim) animation of the math.
+A heads-up no-limit hold'em trainer. You play each hand yourself against a rule-based opponent and see the
+math behind every decision; it also picks the most instructive hands from a simulated session and replays them,
+in the browser or as a 3Blue1Brown-style (Manim) animation. Play money only.
 
 ## New to poker? Start here
 
@@ -22,8 +23,8 @@ This simulator replays the idea both courses build on: call when your equity is 
 
 ## Three ways to use it
 
-**1. The Streamlit app** (`app.py`): a landing page with the summary and the "start here" links, the hand replayer,
-and a session simulator whose most instructive hands load into the replayer.
+**1. The Streamlit app** (`app.py`): a landing page with the summary and the "start here" links, the table
+(play, replay, lessons), and a session simulator whose most instructive hands load into the replayer.
 
 ```bash
 pip install -r requirements.txt
@@ -35,7 +36,7 @@ branch `main`, main file `app.py`, Python 3.12. No keys, secrets or data files a
 
 Live app: _URL to be added_
 
-**2. The phone app** (`web/`, `ios/`): the same replayer built to work offline, installable from Safari with
+**2. The phone app** (`web/`, `ios/`): the same table built to work offline, installable from Safari with
 "Add to Home Screen", and wrapped with Capacitor for the App Store. See [docs/IOS.md](docs/IOS.md): the build,
 signing and submission need a Mac and have not been done.
 
@@ -52,11 +53,40 @@ python run.py --hands 200 --seed 1
 manim -qm replay/scene.py HandReplay   # renders runs/lesson.json
 ```
 
+## Playing a hand
+
+The table has three modes.
+
+- **Play.** A fresh hand is dealt and you are on the button. At each decision you choose (fold, check, call, bet
+  or raise, at the engine's fixed sizes) and then see the math for that spot: equity against his range, the price
+  the pot offers, what the math would have done, and the expected value your choice gave up. After the hand the
+  chart compares each estimate with what was true. A hand in progress survives a reload.
+- **Replay.** Step through hands a bot played strictly by the math, answer each decision first if you like, and
+  deal new ones. Hands you played are added to the list until the page is reloaded.
+- **Lessons.** A pot-odds drill: ten spots with the equity given exactly, call or fold.
+
+The play-money bankroll (rules in `pokersim/bankroll.py`, the same in `web/engine.js`):
+
+| Rule | Value |
+|---|---|
+| Starting bankroll | 400 chips |
+| Table stack | up to 100 big blinds, never more than the bankroll covers |
+| Too short to sit down | under 10 big blinds |
+| Refill | 8 right out of 10 in a lesson set tops a short bankroll up to one table stack, at most 3 times a day |
+| Next level | the last 20 graded decisions gave up 0.3 big blinds or less each on average |
+| Stakes by level | 2, 4, 10, 20, 50, 100 chips a big blind |
+
+These numbers are first choices, not tuned against real play. A decision is graded when you face a bet: the
+loss is the gap to the better of calling and folding, and a raise is graded as a call (fold equity is not
+modelled). Checks, bets and the first raise before the flop are compared with the math but not priced.
+Chips are one currency that is never sold and never paid out. Progress is kept in the browser's storage on the
+device; there are no accounts.
+
 ## Tests
 
 ```bash
-python -m pytest -q tests         # engine, session, web builds, Streamlit smoke test
-node --test web/engine.test.js    # JavaScript engine
+python -m pytest -q tests         # engine, live play, bankroll, session, web builds, Streamlit smoke test
+node --test web/engine.test.js    # JavaScript engine: the same checks for live play and the bankroll
 ```
 
 ## How it works
@@ -67,6 +97,9 @@ node --test web/engine.test.js    # JavaScript engine
 - `pokersim/engine.py`: hero (button) vs villain (big blind). The hero bot plays strictly
   by pot odds and equity vs range and logs its math; the villain bot is a loose regular.
   Each street also records hero's *true* equity vs villain's real cards.
+  With a list of the hero's choices, `play_hand` plays those instead of the bot's, pauses when they run out, and
+  prices each choice.
+- `pokersim/bankroll.py`: the play-money bankroll, levels, and the pot-odds drill
 - `pokersim/session.py`: a session summarised for display, and each hand in the form the web replayer reads
 - `pokersim/lessons.py`: scores hands for close calls (equity near the pot-odds
   threshold) and range-vs-reality gaps, and picks the one to replay
@@ -76,5 +109,6 @@ node --test web/engine.test.js    # JavaScript engine
 
 ## Known simplifications
 
-Heads-up only, fixed bet sizes (2/3 pot, 3x raises), a crude range model, and a
-rule-based hero rather than a solver. These are the next things to improve.
+Heads-up only, hero always on the button, fixed bet sizes (2/3 pot, 3x raises), a crude range model, and a
+rule-based advisor and opponent rather than a solver. The six levels change the stakes only: every level uses the
+same opponent and the same pot-odds lesson. These are the next things to improve.

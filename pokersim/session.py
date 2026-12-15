@@ -58,7 +58,9 @@ def to_web(hand: dict) -> dict:
         folded = hand["result"]["folded"]
         lesson = (f"{'You' if folded == 'hero' else 'Villain'} folded {hand['events'][-1]['street']}" if folded
                   else "A routine hand")
+    live = {"live": True, "stack": hand["stack"]} if hand.get("live") else {}
     return {
+        **live,
         "id": hand["id"], "lesson": lesson, "hero": list(hand["hero"]["hole"]), "villain": list(hand["villain"]["hole"]),
         "runout": list(hand["runout"]),
         "events": [{"s": e["street"], "a": e["actor"], "act": e["action"], "to": e["to"], "pot": e["pot_after"]}
@@ -66,7 +68,8 @@ def to_web(hand: dict) -> dict:
         "decisions": [{"ev": d["event"], "s": d["street"], "eq": r3(d["equity"]), "req": r3(d.get("required")),
                        "evc": None if d.get("ev_call") is None else round(d["ev_call"], 2), "pot": d.get("pot"),
                        "call": d.get("to_call"), "rng": d.get("range_label", ""), "act": d["action"],
-                       "why": d.get("reason", ""), "truth": r3(d["true_equity"])} for d in hand["decisions"]],
+                       "why": d.get("reason", ""), "truth": r3(d["true_equity"]),
+                       **({"you": d["chosen"], "loss": d["ev_loss"]} if "chosen" in d else {})} for d in hand["decisions"]],
         "truth": [{"s": t["street"], "eq": r3(t["true_equity"])} for t in hand["street_truth"]],
         "result": dict(hand["result"]),
     }

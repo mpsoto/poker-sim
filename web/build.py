@@ -34,12 +34,14 @@ OFFLINE_TAIL = ('<script>if ("serviceWorker" in navigator && location.protocol.s
                 '{ navigator.serviceWorker.register("sw.js").catch(() => {}); }</script>')
 
 
-def _fill(head: str, katex_script: str, tail: str, hands=None) -> str:
+def _fill(head: str, katex_script: str, tail: str, hands=None, mode: str = "play") -> str:
+    if mode not in ("play", "replay"):
+        raise ValueError("mode must be play or replay")
     s = (WEB / "template.html").read_text()
     # "</" is escaped so no text in a hand can close the script tag it is inlined into
     data = (WEB / "hands.json").read_text() if hands is None else json.dumps(list(hands)).replace("</", "<\\/")
     parts = {"__HEAD_ASSETS__": head, "__KATEX_SCRIPT__": katex_script, "__TAIL__": tail,
-             "__ENGINE__": (WEB / "engine.js").read_text(), "__DATA__": data}
+             "__ENGINE__": (WEB / "engine.js").read_text(), "__DATA__": data, "__MODE__": mode}
     for key, value in parts.items():
         if s.count(key) != 1:
             raise ValueError(f"template.html must contain {key} exactly once")
@@ -49,10 +51,12 @@ def _fill(head: str, katex_script: str, tail: str, hands=None) -> str:
 
 def build_html(hands=None) -> str:
     """The replayer as one self-contained page. Needs a network for the math library and the web font.
-    hands: lesson hands to load instead of web/hands.json (the shape `pokersim.session.to_web` returns)."""
+    hands: lesson hands to load instead of web/hands.json (the shape `pokersim.session.to_web` returns).
+    The page opens on Play (the user plays a live hand); given hands, it opens on Replay to show them."""
     if hands is not None and not len(hands):
         raise ValueError("the replayer needs at least one hand")
-    return _fill(ONLINE_HEAD, f'<script src="{KATEX_CDN}/katex.min.js"></script>', "", hands)
+    return _fill(ONLINE_HEAD, f'<script src="{KATEX_CDN}/katex.min.js"></script>', "", hands,
+                 "play" if hands is None else "replay")
 
 
 def build_dist(out: Path = ROOT / "dist") -> Path:

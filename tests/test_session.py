@@ -65,10 +65,12 @@ def test_hands_convert_to_the_shape_the_replayer_reads(session):
 
 def test_online_page_and_offline_build(tmp_path, session):
     page = build_html()
-    assert all(k not in page for k in ("__ENGINE__", "__DATA__", "__HEAD_ASSETS__", "__KATEX_SCRIPT__", "__TAIL__"))
+    assert all(k not in page for k in ("__ENGINE__", "__DATA__", "__HEAD_ASSETS__", "__KATEX_SCRIPT__", "__TAIL__", "__MODE__"))
+    assert 'mode = "play"' in page                                          # opens on a live hand
     assert "cdnjs.cloudflare.com/ajax/libs/KaTeX" in page and "PokerEngine" in page
     mine = build_html(lesson_hands(session))
     assert f'"id": {session["lessons"][0]["id"]}' in mine and mine != page
+    assert 'mode = "replay"' in mine                                        # given hands, it opens on them
     assert "<\\/script>" in build_html([{"lesson": "</script>"}]) and "</script>\"" not in build_html([{"lesson": "</script>"}])
     with pytest.raises(ValueError):
         build_html([])
@@ -76,6 +78,7 @@ def test_online_page_and_offline_build(tmp_path, session):
     out = build_dist(tmp_path / "dist")
     index = (out / "index.html").read_text()
     assert not re.findall(r"https?://", index)                              # nothing is fetched from the network
+    assert 'mode = "play"' in index and "Play money only" in index
     assert 'href="manifest.webmanifest"' in index and 'src="vendor/katex/katex.min.js"' in index
     assert "viewport-fit=cover" in index and "safe-area-inset-top" in index and "apple-touch-icon" in index
     for ref in re.findall(r'(?:href|src)="([^"#]+)"', index):

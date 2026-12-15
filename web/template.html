@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b0d10">
-<title>Poker Hand Replay</title>
+<title>Poker Sim</title>
 __HEAD_ASSETS__
 <style>
 /* VOICE: a patient math teacher at a dark chalkboard, 3Blue1Brown-style.
@@ -24,8 +24,19 @@ button:focus-visible{outline:2px solid var(--yel);outline-offset:2px}
 </head>
 <body>
 <style>
-header{padding:20px max(4vw,16px) 8px}
-h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0 0 4px;font-weight:600}
+header{padding:14px max(4vw,16px) 4px}
+h1{font-size:clamp(24px,4vw,36px);line-height:1.05;margin:0;font-weight:600}
+.top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.bank{border:1px solid var(--yel);color:var(--yel);border-radius:999px;padding:4px 12px;font-size:14px;white-space:nowrap}
+.modes{display:flex;gap:6px;margin-bottom:10px}
+.modes button{flex:1;max-width:160px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:#14181d}
+.modes button[aria-pressed=true]{border-color:var(--blue);background:#10202a;color:var(--blue)}
+.only-play,.only-replay{display:none}
+body[data-mode=play] .only-play,body[data-mode=replay] .only-replay{display:block}
+body.notable .tablewrap,body.notable .hind,body.inhand .hind,body.inhand .ctrl{display:none}
+body.notable main{grid-template-columns:minmax(0,640px)}
+body.notable .panel{border:0;padding:0;min-height:0}
+@media(max-width:820px){body.inhand .only-play{display:none}}
 .sub{color:var(--mute);margin:0 0 14px;max-width:70ch}
 .hands{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px}
 .hands button{flex:none;background:#14181d;border:1px solid var(--line);border-radius:10px;padding:8px 12px;text-align:left;max-width:280px;min-height:44px}
@@ -46,11 +57,15 @@ h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0 0 4px;font-weight:60
 </style>
 <div class="splash" id="splash" role="dialog" aria-label="Opening quote"><figure><blockquote id="qt"></blockquote><figcaption id="qa"></figcaption><p class="tap">Tap anywhere to deal in</p></figure></div>
 <header>
-  <h1>Hand replay</h1>
+  <div class="top"><h1>Poker Sim</h1><div class="bank" id="bank" aria-label="Level and play-money bankroll"></div></div>
+  <nav class="modes" id="modes" aria-label="Mode"><button data-m="play">Play</button><button data-m="replay">Replay</button><button data-m="drill">Lessons</button></nav>
+  <p class="sub only-play" style="font-size:14px;margin-bottom:4px">You are on the button against a rule-based opponent. Choose first, then see the math for that spot. Play money only: chips are never sold and never paid out.</p>
+  <div class="only-replay">
   <p class="sub">Step through a simulated hand. At each of your decisions, make your call first, then see the math: equity against his range, the price the pot offers, and what was really true.</p>
   <div class="hands" id="hands" role="group" aria-label="Choose a hand"></div>
   <button id="deal" class="dealbtn">Deal a new hand</button>
-  <p class="sub" style="font-size:13px;margin-top:6px">The first five hands come from a 200-hand simulated session against a rule-based opponent; new hands are simulated in your browser.</p>
+  <p class="sub" style="font-size:13px;margin-top:6px">The first five hands come from a 200-hand simulated session against a rule-based opponent; new hands are simulated in your browser. Hands you play yourself are added to the front.</p>
+  </div>
 </header>
 
 <style>
@@ -79,7 +94,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;pad
 .verdict{font-size:30px;font-weight:600;color:var(--yel);letter-spacing:.02em;margin:14px 0 2px}
 .why{margin:0 0 10px}
 .quiz{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
-.quiz button{min-height:44px;min-width:84px;border-radius:10px;border:1px solid var(--blue);background:#10202a;padding:0 16px}
+.quiz button{min-height:48px;min-width:84px;flex:1;max-width:200px;border-radius:10px;border:1px solid var(--blue);background:#10202a;padding:0 16px}
 .fb{font-size:15px;color:var(--mute)}
 .reveal{background:none;border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 14px;font-size:15px}
 .idle{color:var(--mute)}
@@ -124,7 +139,13 @@ const ORDER = ["preflop","flop","turn","river"];
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pct = x => Math.round(x*100) + "%";
+const PE = PokerEngine, cap = w => w[0].toUpperCase() + w.slice(1), num = x => String(+(+x).toFixed(2));
 let H, steps, k = 0, timer = null, answered = {};
+let mode = "__MODE__", S, awaiting = false, liveTimer = null, lastLive = null, lastSettle = null, drill = null, replayIdx = 0;
+function loadState(){ try { const s = JSON.parse(localStorage.getItem("pokerSimLive")); if (s && s.v === 1 && PE.LEVELS[s.level-1]) return s; } catch(e){} return PE.newState(); }
+function saveState(){ try { localStorage.setItem("pokerSimLive", JSON.stringify(S)); } catch(e){} }
+const today = () => { const d = new Date(); return d.getFullYear() + "-" + (d.getMonth()+1) + "-" + d.getDate(); };
+S = loadState();
 
 function buildSteps(h){
   const s = [{t:"start"}]; let street = "preflop";
@@ -139,13 +160,14 @@ function buildSteps(h){
 }
 
 function stateAt(n){
-  const st = {board:0, pot:1.5, act:{hero:"",villain:""}, reveal:false, street:"preflop", fresh:-1};
+  const st = {board:0, pot:1.5, act:{hero:"",villain:""}, reveal:false, street:"preflop", fresh:-1, inv:{hero:.5,villain:1}};
+  let prev = {hero:0, villain:0};
   const nb = {flop:3, turn:4, river:5};
   for (let j=1; j<=n; j++){
     const x = steps[j];
-    if (x.t==="deal"){ st.board = nb[x.street]; st.street = x.street; st.act = {hero:"",villain:""}; if (j===n) st.fresh = x.street; }
-    if (x.t==="act"){ if (j===n) st.delta = +(x.e.pot - st.pot).toFixed(2); st.pot = x.e.pot; st.act[x.e.a] = verb(x.e); }
-    if (x.t==="end") st.reveal = H.result.showdown;
+    if (x.t==="deal"){ st.board = nb[x.street]; st.street = x.street; st.act = {hero:"",villain:""}; prev = {...st.inv}; if (j===n) st.fresh = x.street; }
+    if (x.t==="act"){ if (j===n) st.delta = +(x.e.pot - st.pot).toFixed(2); st.pot = x.e.pot; st.act[x.e.a] = verb(x.e); if (x.e.act !== "fold") st.inv[x.e.a] = prev[x.e.a] + x.e.to; }
+    if (x.t==="end"){ st.reveal = H.result.showdown; if (st.reveal) st.board = 5; }   // an all-in runs the board out
   }
   return st;
 }
@@ -166,7 +188,7 @@ function cardSVG(c, x, y, up, cls){
 function drawTable(st){
   const cx = 210, out = [];
   out.push(`<ellipse cx="${cx}" cy="166" rx="200" ry="134" fill="var(--felt)" stroke="var(--teal)" stroke-width="2.5"/>`);
-  out.push(`<text x="${cx}" y="18" text-anchor="middle" font-size="14" fill="var(--red)">Villain (big blind)</text>`);
+  out.push(`<text x="${cx}" y="18" text-anchor="middle" font-size="14" fill="var(--red)">Villain (big blind)${H.stack ? " \u00b7 " + num(H.stack - st.inv.villain) + " bb behind" : ""}</text>`);
   H.villain.forEach((c,i) => out.push(cardSVG(c, cx-40+i*42, 32, st.reveal, st.reveal && k===steps.length-1 ? "newcard":"")));
   out.push(`<text x="${cx}" y="108" text-anchor="middle" font-size="15" fill="var(--red)">${esc(st.act.villain)}</text>`);
   const fresh = {flop:[0,1,2], turn:[3], river:[4]}[st.fresh] || [];
@@ -176,12 +198,12 @@ function drawTable(st){
   H.hero.forEach((c,i) => out.push(cardSVG(c, cx-40+i*42, 240, true)));
   if (st.delta > 0) out.push(`<text class="floaty" x="${cx+62}" y="202" font-size="16" font-weight="700" fill="var(--yel)">+${st.delta}</text>`);
   const x = steps[k];
-  if (x.t==="decide" && (answered[H.id+":"+x.i] || timer)){
+  if (x.t==="decide" && (x.d.you || answered[H.id+":"+x.i] || timer)){
     const d = x.d;
     out.push(`<g class="badge"><rect x="${cx+52}" y="250" width="70" height="34" rx="17" fill="#10202a" stroke="var(--blue)"/><text x="${cx+87}" y="266" text-anchor="middle" font-size="15" font-weight="700" fill="var(--blue)">${Math.round(d.eq*100)}%</text><text x="${cx+87}" y="279" text-anchor="middle" font-size="9" fill="var(--mute)">equity</text></g>`);
     if (d.req != null) out.push(`<g class="badge"><rect x="${cx+68}" y="180" width="78" height="34" rx="17" fill="#1d1d0c" stroke="var(--yel)"/><text x="${cx+107}" y="196" text-anchor="middle" font-size="15" font-weight="700" fill="var(--yel)">${Math.round(d.req*100)}%</text><text x="${cx+107}" y="209" text-anchor="middle" font-size="9" fill="var(--mute)">needed</text></g>`);
   }
-  out.push(`<text x="${cx}" y="324" text-anchor="middle" font-size="14" fill="var(--blue)">You (button)</text>`);
+  out.push(`<text x="${cx}" y="324" text-anchor="middle" font-size="14" fill="var(--blue)">You (button)${H.stack ? " \u00b7 " + num(H.stack - st.inv.hero) + " bb behind" : ""}</text>`);
   $("table").innerHTML = out.join("");
 }
 
@@ -193,9 +215,13 @@ function options(d){
 }
 
 function drawPanel(){
-  const x = steps[k], p = $("panel");
+  const p = $("panel");
+  if (mode==="drill") return drawDrill(p);
+  if (!H) return drawBust(p);
+  const x = steps[k];
+  if (x.t==="ask") return drawAsk(p, x.view);
   if (x.t==="decide"){
-    const d = x.d, key = H.id + ":" + x.i, ans = answered[key];
+    const d = x.d, key = H.id + ":" + x.i, ans = d.you || answered[key];
     const head = `<h2>Your decision &middot; ${d.s[0].toUpperCase()+d.s.slice(1)}</h2><p class="range">Villain's range: ${esc(d.rng)}</p>`;
     if (!ans && !timer){
       const facing = d.call > 0 ? `Villain's bet leaves <strong>${d.call} bb</strong> to call into a <strong>${d.pot} bb</strong> pot.` : `No bet to face. Pot is <strong>${d.pot} bb</strong>.`;
@@ -207,7 +233,7 @@ function drawPanel(){
     let html = head + `<div class="barlbl"><span>Equity vs range</span><span id="eqn">0%</span></div><div class="bar"><div class="fill" id="fill"></div>`;
     if (req != null) html += `<div class="mark" style="left:${req*100}%"><span>needed ${pct(req)}</span></div>`;
     else html += `<div class="mark" style="left:50%;border-color:var(--mute)"><span style="color:var(--mute)">50%</span></div>`;
-    html += `<div class="ghost" id="ghost" style="left:${d.truth*100}%"></div></div>`;
+    html += `<div class="ghost" id="ghost" style="left:${(d.truth||0)*100}%"></div></div>`;
     if (req != null){
       html += `<div class="math">${tex(`\\text{needed}=\\frac{c}{P+c}=\\frac{${d.call}}{${d.pot}+${d.call}}=${Math.round(req*100)}\\%`)}</div>`;
       if (d.evc != null){
@@ -216,26 +242,138 @@ function drawPanel(){
       }
     } else html += `<p class="fb">With no bet to face, compare your equity with about 50%: above it, betting tends to win money from his calling range.</p>`;
     const word = {raise:"Raise",bet:"Bet",call:"Call",check:"Check",fold:"Fold"}[d.act];
-    html += `<div class="verdict">${word.toUpperCase()}</div><p class="why">${esc(d.why)}</p>`;
+    let fb = "";
     if (ans && ans !== "skip"){
       const same = ans === d.act;
-      html += `<p class="fb">You chose <strong>${esc(ans)}</strong>: ${same ? "same as the math." : "the math says " + esc(d.act) + "."}</p>`;
+      const cost = !d.you || d.loss == null ? "" : d.loss > 0 ? ` That gave up about <strong>${num(d.loss)} bb</strong> of expected value.` : " No expected value given up.";
+      fb = `<p class="fb">You chose <strong>${esc(ans)}</strong>: ${same ? "same as the math." : "the math says " + esc(d.act) + "."}${cost}</p>`;
     }
-    html += `<button class="reveal" id="truthbtn">Reveal his actual hand's equity</button> <span class="fb" id="truthtxt"></span>`;
+    const going = awaiting && mode==="play";
+    // while a live hand is being played the verdict on your choice and Continue come first, in thumb reach
+    html = (going ? head + fb.replace('class="fb"', 'class="why"') + `<div class="quiz"><button id="cont">Continue</button></div>` + html.slice(head.length) : html)
+      + `<div class="verdict">${word.toUpperCase()}</div><p class="why">${esc(d.why)}</p>` + (going ? "" : fb);
+    if (d.truth != null) html += `<button class="reveal" id="truthbtn">Reveal his actual hand's equity</button> <span class="fb" id="truthtxt"></span>`;
     p.innerHTML = html;
     requestAnimationFrame(() => requestAnimationFrame(() => { $("fill").style.width = d.eq*100 + "%"; countUp($("eqn"), d.eq); }));
-    $("truthbtn").onclick = () => { $("ghost").classList.add("on"); $("truthtxt").textContent = `Against ${H.villain.map(c=>c[0]+SUIT[c[1]]).join(" ")} you had ${pct(d.truth)} (white line).`; };
+    if (going) $("cont").onclick = cont;
+    if (d.truth != null) $("truthbtn").onclick = () => { $("ghost").classList.add("on"); $("truthtxt").textContent = `Against ${H.villain.map(c=>c[0]+SUIT[c[1]]).join(" ")} you had ${pct(d.truth)} (white line).`; };
     return;
   }
   if (x.t==="end"){
     const r = H.result, who = {hero:"You win", villain:"Villain wins", split:"Split pot"}[r.winner];
     const line = r.showdown ? `You: ${r.hero_hand} &middot; Villain: ${r.villain_hand}` : `${r.folded==="hero"?"You":"Villain"} folded`;
-    p.innerHTML = `<h2>Result</h2><p>${line}</p><div class="verdict" style="color:${r.hero_net>0?"var(--grn)":r.hero_net<0?"var(--red)":"var(--ink)"}">${who} &middot; ${r.hero_net>0?"+":""}${r.hero_net} bb</div><p class="fb">The chart below compares each estimate with the truth. Judge decisions by the range; the cards only decide this one result.</p>`;
+    p.innerHTML = `<h2>Result</h2><p>${line}</p><div class="verdict" style="color:${r.hero_net>0?"var(--grn)":r.hero_net<0?"var(--red)":"var(--ink)"}">${who} &middot; ${r.hero_net>0?"+":""}${r.hero_net} bb</div>${liveSummary()}<p class="fb">The chart below compares each estimate with the truth. Judge decisions by the range; the cards only decide this one result.</p>`;
+    if ($("nexthand")) $("nexthand").onclick = newLive;
+    if ($("tolessons")) $("tolessons").onclick = () => setMode("drill");
     return;
   }
-  const lesson = `<p class="idle"><strong>Lesson:</strong> ${esc(H.lesson)}</p>`;
+  const lesson = H.lesson ? `<p class="idle"><strong>Lesson:</strong> ${esc(H.lesson)}</p>` : "";
   p.innerHTML = k===0 ? `<h2>Hand #${H.id}</h2>${lesson}<p class="idle">You are on the button with ${H.hero.map(c=>c[0]+SUIT[c[1]]).join(" ")}. Press <strong>&#x25B6;&#x25B6;</strong> or the right arrow key to step through. At each of your decisions you'll be asked for your call first.</p>`
     : `<h2>Hand #${H.id}</h2>${lesson}<p class="idle">${x.t==="deal" ? "Dealing the " + x.street + "." : esc(verb(x.e)) + "."}</p>`;
+}
+
+// ---- Hero plays live ----
+function liveAdvance(){
+  const L = S.live, r = PE.playHand(L.id, L.seed, {choices:L.choices, stack:L.stack});
+  if (r.pending){
+    H = {id:r.id, live:true, stack:r.stack, hero:r.hero, villain:["",""], runout:r.board, events:r.events, decisions:r.decisions, truth:[], result:null, lesson:""};
+    steps = buildSteps(H); steps[steps.length-1] = {t:"ask", view:r.view};
+    return;
+  }
+  H = lastLive = r; steps = buildSteps(H);
+  const losses = r.decisions.map(d => d.loss).filter(x => x != null), bb = PE.levelOf(S).bb, out = PE.settle(S, r.result.hero_net, losses);
+  S = out.state; lastSettle = {won: r.result.hero_net * bb, leveled: out.leveled, losses};
+  HANDS.unshift(r); replayIdx++; drawHands();
+}
+function newLive(){
+  stop(); lastSettle = null; awaiting = false;
+  const stack = PE.handStack(S);
+  if (!stack){ H = lastLive = null; render(); return; }
+  S = {...S, live:{id:S.hands+1, seed:(Math.random()*4294967296)>>>0, stack, choices:[]}};
+  liveAdvance(); k = steps.length-1; saveState(); render();
+}
+function choose(act){ S.live.choices.push(act); const was = k; liveAdvance(); k = was; awaiting = true; saveState(); render(); }
+function cont(){
+  awaiting = false;
+  const tick = () => { liveTimer = null; if (k < steps.length-1){ k++; if (k < steps.length-1) liveTimer = setTimeout(tick, 850); } render(); };
+  tick();
+}
+function drawAsk(p, v){
+  const L = PE.levelOf(S), label = o => ({fold:"Fold", check:"Check", call:"Call " + num(v.call), bet:"Bet " + num(o.to), raise:"Raise to " + num(o.to)}[o.act]);
+  const facing = v.call > 0 ? `<strong>${num(v.call)} bb</strong> to call into a <strong>${num(v.pot)} bb</strong> pot.` : `No bet to face. The pot is <strong>${num(v.pot)} bb</strong>.`;
+  p.innerHTML = `<h2>Your move &middot; ${cap(v.s)}</h2><p>${facing} What do you do?</p><div class="quiz">${v.options.map(o => `<button data-o="${o.act}">${label(o)}</button>`).join("")}</div><p class="fb">Hand #${H.id} &middot; level ${L.n}, ${esc(L.name)} &middot; 1 bb = ${L.bb} chips</p>`;
+  p.querySelectorAll(".quiz button").forEach(b => b.onclick = () => choose(b.dataset.o));
+}
+function progressLine(){
+  const R = PE.RULES, n = S.window.length;
+  if (S.level >= PE.LEVELS.length) return "You are at the top level.";
+  const avg = n ? num(S.window.reduce((a,b) => a+b, 0) / n) : "0";
+  return `Level progress: ${n} of ${R.window} graded decisions, ${avg} bb given up on average. The next level opens at ${R.advanceLoss} bb or less over ${R.window}.`;
+}
+function liveSummary(){
+  if (mode !== "play" || H !== lastLive || !lastSettle) return "";
+  const t = lastSettle, L = PE.levelOf(S), lost = t.losses.reduce((a,b) => a+b, 0);
+  let html = `<p>Bankroll ${t.won >= 0 ? "+" : ""}${num(t.won)} chips, now <strong>${num(S.chips)} chips</strong>. ${t.losses.length ? `Expected value given up: ${num(lost)} bb over ${t.losses.length} graded decision${t.losses.length > 1 ? "s" : ""}.` : "No graded decision in this hand."}</p>`;
+  if (t.leveled) html += `<p class="take">Level ${L.n}: ${esc(L.name)}. A big blind is now ${L.bb} chips.</p>`;
+  html += `<p class="fb">${progressLine()}</p>`;
+  return html + (PE.handStack(S) ? `<div class="quiz"><button id="nexthand">Deal the next hand</button></div>`
+    : `<p>That leaves under ${PE.RULES.minStack} big blinds, too few to sit down. Pass a lesson set to refill to ${PE.floorOf(S)} chips.</p><div class="quiz"><button id="tolessons">Go to lessons</button></div>`);
+}
+function drawBust(p){
+  p.innerHTML = `<h2>Out of chips at this level</h2><p>You have ${num(S.chips)} chips, under ${PE.RULES.minStack} big blinds. Nothing is lost: pass a lesson set and the bankroll refills to ${PE.floorOf(S)} chips.</p><div class="quiz"><button id="tolessons">Go to lessons</button></div>`;
+  $("tolessons").onclick = () => setMode("drill");
+}
+// ---- Lessons: a pot-odds drill that refills the bankroll ----
+function newDrill(){
+  const r = PE.rng((Math.random()*4294967296)>>>0);
+  drill = {spots: Array.from({length:PE.RULES.drillSize}, () => PE.drillSpot(r)), i:0, right:0, ans:null, done:null};
+}
+function drawDrill(p){
+  const R = PE.RULES, d = drill;
+  const foot = `<p class="fb" style="margin-top:22px">${progressLine()} Play money only: chips are never sold and never paid out. Progress is kept on this device.</p><button class="reveal" id="reset">Reset progress</button>`;
+  const wire = () => { $("reset").onclick = () => { if (confirm("Start again at level 1 with " + R.startChips + " chips?")){ S = PE.newState(); lastLive = lastSettle = null; saveState(); newDrill(); render(); } }; };
+  if (d.done){
+    const o = d.done, floor = PE.floorOf(S);
+    const msg = {
+      "": `Passed. Bankroll refilled to <strong>${num(S.chips)} chips</strong> (refill ${S.refills.n} of ${R.refillsPerDay} today).`,
+      full: `Passed. Your bankroll (${num(S.chips)} chips) is already at this level's floor of ${floor} or above, so nothing was added.`,
+      cap: `Passed, but today's ${R.refillsPerDay} refills are used. The bankroll can be refilled again tomorrow.`,
+      score: `You need ${R.drillPass} to pass. Try another set.`}[o.why];
+    p.innerHTML = `<h2>Lesson set: ${d.right} of ${R.drillSize}</h2><p>${msg}</p><div class="quiz"><button id="again">Another set</button><button id="totable">Back to the table</button></div>` + foot;
+    $("again").onclick = () => { newDrill(); render(); };
+    $("totable").onclick = () => setMode("play");
+    return wire();
+  }
+  const sp = d.spots[d.i], need = sp.call / (sp.pot + sp.call);
+  let html = `<h2>Lesson: pot odds &middot; ${d.i+1} of ${R.drillSize}</h2><p class="range">Call when your equity is at least the price, c / (P + c). ${R.drillPass} right out of ${R.drillSize} refills a short bankroll to ${PE.floorOf(S)} chips.</p>`
+    + `<p>The pot is <strong>${num(sp.pot)} bb</strong> after villain bets <strong>${num(sp.call)} bb</strong>. Your equity is <strong>${pct(sp.eq)}</strong>. What do you do?</p>`;
+  if (!d.ans){
+    p.innerHTML = html + `<div class="quiz"><button data-o="fold">Fold</button><button data-o="call">Call ${num(sp.call)}</button></div>` + foot;
+    p.querySelectorAll(".quiz button").forEach(b => b.onclick = () => { d.ans = b.dataset.o; if (d.ans === sp.answer) d.right++; render(); });
+    return wire();
+  }
+  const ok = d.ans === sp.answer, last = d.i === R.drillSize - 1;
+  html += `<div class="verdict" style="color:${ok ? "var(--grn)" : "var(--red)"}">${ok ? "RIGHT" : "NOT THIS TIME"}: ${sp.answer.toUpperCase()}</div>`
+    + `<div class="quiz"><button id="nextspot">${last ? "See the score" : "Next spot"}</button></div>`
+    + `<div class="math">${tex(`\\text{needed}=\\frac{c}{P+c}=\\frac{${num(sp.call)}}{${num(sp.pot)}+${num(sp.call)}}=${Math.round(need*100)}\\%`)}</div>`
+    + `<div class="bar" style="margin-top:10px"><div class="fill" style="width:${sp.eq*100}%"></div><div class="mark" style="left:${need*100}%"><span>needed ${pct(need)}</span></div></div>`
+    + `<p class="why">Your ${pct(sp.eq)} is ${sp.eq >= need ? "at or above" : "below"} the ${pct(need)} the price demands, so ${sp.answer === "call" ? "calling makes money" : "calling loses money"} over many hands. ${d.right} right so far.</p>`;
+  p.innerHTML = html + foot;
+  $("nextspot").onclick = () => {
+    if (last){ const out = PE.refill(S, d.right, today()); S = out.state; saveState(); d.done = out; }
+    else { d.i++; d.ans = null; }
+    render();
+  };
+  wire();
+}
+function setMode(m){
+  stop(); mode = m; awaiting = false;
+  if (m === "replay"){ load(replayIdx); return; }
+  if (m === "drill"){ if (!drill || drill.done) newDrill(); render(); return; }
+  if (S.live){ liveAdvance(); k = steps.length-1; saveState(); }
+  else if (lastLive){ H = lastLive; steps = buildSteps(H); k = steps.length-1; }
+  else return newLive();
+  render();
 }
 
 function countUp(el, v){
@@ -246,7 +384,7 @@ function countUp(el, v){
 
 const chart = $("chart");
 function drawChart(){
-  if (!H) return;
+  if (!H || !H.result || mode==="drill") return;
   const W = chart.clientWidth, Hh = chart.clientHeight, m = {l:42,r:30,t:14,b:30};
   const X = i => m.l + i*(W-m.l-m.r)/3, Y = v => m.t + (1-v)*(Hh-m.t-m.b);
   const cur = stateAt(k).street, out = [];
@@ -268,13 +406,22 @@ function drawChart(){
 const ro = new ResizeObserver(drawChart); ro.observe(chart);
 
 function render(){
+  const L = PE.levelOf(S), noTable = mode==="drill" || !H;
+  document.body.dataset.mode = mode;
+  document.body.classList.toggle("notable", noTable);
+  document.body.classList.toggle("inhand", !noTable && !H.result);
+  $("bank").textContent = `Level ${L.n} \u00b7 ${num(S.chips)} chips`;
+  document.querySelectorAll("#modes button").forEach(b => b.setAttribute("aria-pressed", b.dataset.m === mode));
+  if (noTable){ drawPanel(); return; }
   drawTable(stateAt(k)); drawPanel(); drawChart();
   $("stepno").textContent = `Step ${k+1} of ${steps.length}`;
   $("prev").disabled = k===0; $("next").disabled = k===steps.length-1;
 }
-function go(n){ k = Math.max(0, Math.min(steps.length-1, n)); render(); }
-function stop(){ clearTimeout(timer); timer = null; $("play").innerHTML = "&#x25B6; Play"; }
+function go(n){ if (mode==="drill" || !H || !H.result) return; awaiting = false; k = Math.max(0, Math.min(steps.length-1, n)); render(); }
+function stop(){ clearTimeout(liveTimer); liveTimer = null; clearTimeout(timer); timer = null; $("play").innerHTML = "&#x25B6; Play"; }
 function play(){
+  if (mode==="drill" || !H || !H.result) return;
+  awaiting = false;
   if (timer){ stop(); render(); return; }
   if (k===steps.length-1) k = 0;
   $("play").innerHTML = "&#x23F8; Pause";
@@ -282,13 +429,13 @@ function play(){
   timer = setTimeout(tick, 300); render();
 }
 function load(i){
-  stop(); H = HANDS[i]; steps = buildSteps(H); k = 0;
+  stop(); replayIdx = i; H = HANDS[i]; steps = buildSteps(H); k = 0;
   document.querySelectorAll("#hands button").forEach((b,j) => b.setAttribute("aria-pressed", j===i));
   try { localStorage.setItem("pokerReplayHand", i); } catch(e){}
   render();
 }
 
-function drawHands(){ $("hands").innerHTML = HANDS.map((h,i) => `<button data-i="${i}" aria-pressed="false"><b>Hand #${h.id} &middot; ${h.result.hero_net>0?"+":""}${h.result.hero_net} bb</b><span>${esc(h.lesson)}</span></button>`).join("");
+function drawHands(){ $("hands").innerHTML = HANDS.map((h,i) => `<button data-i="${i}" aria-pressed="false"><b>${h.live ? "Your hand" : "Hand"} #${h.id} &middot; ${h.result.hero_net>0?"+":""}${h.result.hero_net} bb</b><span>${esc(h.lesson)}</span></button>`).join("");
 $("hands").querySelectorAll("button").forEach(b => b.onclick = () => load(+b.dataset.i)); }
 drawHands();
 let dealt = 0;
@@ -317,7 +464,9 @@ $("next").onclick = () => { stop(); go(k+1); };
 $("play").onclick = play;
 document.addEventListener("keydown", e => { if (e.key==="ArrowRight"){ stop(); go(k+1); } if (e.key==="ArrowLeft"){ stop(); go(k-1); } if (e.key===" " && e.target===document.body){ e.preventDefault(); play(); } });
 let start = 0; try { start = +(localStorage.getItem("pokerReplayHand") || 0); } catch(e){}
-load(start < HANDS.length ? start : 0);
+replayIdx = start < HANDS.length ? start : 0;
+document.querySelectorAll("#modes button").forEach(b => b.onclick = () => setMode(b.dataset.m));
+setMode(mode);
 }
 </script>
 __TAIL__

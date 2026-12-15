@@ -1,24 +1,27 @@
 """Poker Sim on Streamlit. Run with:  streamlit run app.py
 
-Landing: what the project is, then where to learn poker, then the replayer and a session simulator.
+Landing: what the project is, then where to learn poker, then the table (play a hand yourself, replay one, or take
+a lesson) and a session simulator.
 Display only: the numbers come from pokersim/ and the replayer page from web/build.py.
 """
 import pandas as pd
 import streamlit as st
 
+from pokersim.bankroll import LEVELS, RULES
 from pokersim.session import START_HERE, decision_rows, lesson_hands, simulate
 from web.build import build_html
 
 st.set_page_config(page_title="Poker Sim", page_icon=":material/playing_cards:", layout="wide")
 st.title("Poker Sim")
-st.markdown("**Replay a hold'em hand and work out every decision from pot odds and equity.**")
+st.markdown("**Play a hold'em hand, or replay one, and work out every decision from pot odds and equity.**")
 st.caption("Play money only. A teaching tool: nothing here involves real stakes, deposits or prizes.")
 
 st.markdown(
-    "A heads-up no-limit hold'em simulator. A simple bot plays the button strictly by the math, against a loose "
-    "opponent. The app then picks the hands that teach the most and replays them one decision at a time: your "
-    "equity against his likely hands, the price the pot is offering, and whether calling makes money. At the end "
-    "it shows what the math estimated against what was actually true once his cards are known.")
+    "A heads-up no-limit hold'em simulator. You play the button against a loose opponent and make each decision "
+    "yourself; after each one the app shows the math for that spot: your equity against his likely hands, the price "
+    "the pot is offering, and what your choice cost in expected value. A play-money bankroll follows your results "
+    "and refills when you pass a pot-odds lesson. It can also replay hands a simple bot played strictly by the "
+    "math, and at the end of every hand it shows what the math estimated against what was actually true.")
 c = st.columns(3)
 c[0].markdown("**1. The rule**  \nCall when your equity is above the pot odds, $\\dfrac{c}{P + c}$.")
 c[1].markdown("**2. The catch**  \nYour equity is against a *range* of hands he might hold, so it is an estimate.")
@@ -40,7 +43,7 @@ def show_page(html: str, height: int) -> None:
 
 st.subheader("New to poker? Start here")
 st.markdown("Two free MIT OpenCourseWare courses with full video lectures. Watch them in this order, then come "
-            "back and replay a hand: the simulator plays by the rule both courses build on.")
+            "back and play a hand: the simulator grades you by the rule both courses build on.")
 cols = st.columns(len(START_HERE))
 for col, course in zip(cols, START_HERE):
     box = col.container(border=True)
@@ -49,11 +52,11 @@ for col, course in zip(cols, START_HERE):
     box.link_button("Open the course", course["url"])
     box.markdown(f"First lecture: [{course['first_label']}]({course['first']})")
 
-t_replay, t_session, t_how = st.tabs(["Replay a hand", "Simulate a session", "How it works"])
+t_replay, t_session, t_how = st.tabs(["Play and replay", "Simulate a session", "How it works"])
 
 with t_session:
     st.markdown("Play a fresh session with the Python engine. The most instructive hands it finds are loaded into "
-                "the replay tab.")
+                "the first tab, under Replay.")
     c = st.columns(3)
     n_hands = c[0].slider("Hands", 20, 200, 40, 20, help="About 0.15 seconds a hand.")
     seed = int(c[1].number_input("Seed", min_value=1, max_value=9999, value=1, step=1))
@@ -61,7 +64,7 @@ with t_session:
         st.session_state["played"] = (int(n_hands), seed)
     played = st.session_state.get("played")
     if played is None:
-        st.info("Press the button to simulate. Until then the replay tab shows five hands picked in advance.")
+        st.info("Press the button to simulate. Until then the first tab opens on a live hand for you to play.")
     else:
         s = session(*played)
         m = st.columns(4)
@@ -95,16 +98,19 @@ with t_session:
 with t_replay:
     played = st.session_state.get("played")
     if played is None:
-        st.caption("Five hands picked in advance. Tap the opening screen to deal in, answer each decision or press "
-                   "\"Just show me the math\", and use \"Deal a new hand\" for a fresh one.")
+        st.caption("Tap the opening screen to deal in. Play: you make each decision in a fresh hand. Replay: five "
+                   "hands picked in advance, and \"Deal a new hand\" for one the bot plays. Lessons: a pot-odds "
+                   "drill that refills the play-money bankroll.")
         page = build_html()
     else:
-        st.caption(f"The most instructive hands from your session of {played[0]} hands (seed {played[1]}).")
+        st.caption(f"The most instructive hands from your session of {played[0]} hands (seed {played[1]}). "
+                   "Press Play above the table to play a hand yourself.")
         hands = lesson_hands(session(*played))
         page = build_html(hands) if hands else build_html()
     show_page(page, 1500)
-    st.caption("The replayer loads its math typesetting and font from public CDNs, so it needs a network here. "
-               "The phone build of the same page works offline.")
+    st.caption("The table loads its math typesetting and font from public CDNs, so it needs a network here. "
+               "The phone build of the same page works offline. Embedded here, your level and bankroll may reset "
+               "when the page reloads; the phone build keeps them on the device.")
 
 with t_how:
     st.markdown("""
@@ -116,9 +122,19 @@ with t_how:
   against the villain's real cards.
 - **Lessons** (`pokersim/lessons.py`): hands are scored for close calls (equity near the price) and for gaps
   between the estimate and the truth; the top ones are replayed.
-- **The replayer** (`web/`): the same engine ported to JavaScript, so it can deal new hands in the browser and,
-  built for offline use, on a phone.
-
+- **The table** (`web/`): the same engine ported to JavaScript, so it can deal new hands in the browser and,
+  built for offline use, on a phone. When you play, the engine stops at each of your decisions; your choice is
+  graded against the better of calling and folding, in big blinds of expected value given up.
+"""
+                + f"""- **Play money** (`pokersim/bankroll.py`): you start with {RULES['startChips']} chips and sit down with up to
+  {RULES['tableStack']} big blinds. Chips are never sold and never paid out. Under {RULES['minStack']} big blinds you
+  cannot sit down; {RULES['drillPass']} right out of {RULES['drillSize']} in a pot-odds lesson refills the bankroll to
+  one table stack, at most {RULES['refillsPerDay']} times a day. The next level opens when your last {RULES['window']}
+  graded decisions gave up {RULES['advanceLoss']} big blinds or less each on average.
+- **Levels and stakes**: {'; '.join(f"{l['n']}. {l['name']} ({l['bb']} chips a big blind)" for l in LEVELS)}.
+  Today the levels change the stakes only; lessons and opponents for levels 2 to 6 are still to come.
+"""
+                + """
 **Known simplifications.** Heads-up only, fixed bet sizes (2/3 pot, 3x raises), a crude range model, and a
 rule-based hero rather than a solver. `ROADMAP.md` lists what comes next.
 """)
