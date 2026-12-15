@@ -2,11 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
 <title>Poker Hand Replay</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+__HEAD_ASSETS__
 <style>
 /* VOICE: a patient math teacher at a dark chalkboard, 3Blue1Brown-style.
    IDEA: the felt table is the blackboard; every decision is worked out beside it.
@@ -15,7 +14,9 @@
    LAYOUT: table left, working right; stacked on phones, controls pinned under the table. */
 :root{color-scheme:dark;--bg:#0b0d10;--ink:#ece9e1;--mute:#9aa3ad;--line:#2a3038;--blue:#58c4dd;--red:#fc6255;--yel:#ffff00;--grn:#83c167;--felt:#0f2a2a;--teal:#5cd0b3}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Source Serif 4",Georgia,serif;overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Source Serif 4","Iowan Old Style","Palatino Linotype",Georgia,serif;overflow-x:clip;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  -webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
 button{font:inherit;color:inherit;cursor:pointer}
 button:focus-visible{outline:2px solid var(--yel);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -113,7 +114,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;pad
   <p class="take" id="take"></p>
 </section>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+__KATEX_SCRIPT__
 <script>__ENGINE__</script>
 <script>
 {
@@ -319,5 +320,6 @@ let start = 0; try { start = +(localStorage.getItem("pokerReplayHand") || 0); } 
 load(start < HANDS.length ? start : 0);
 }
 </script>
+__TAIL__
 </body>
 </html>

@@ -1,0 +1,36 @@
+# Tests, the offline web build, and a health check of the Streamlit app.
+name: smoke
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests
+      - run: node --test web/engine.test.js
+      - run: python web/build.py --dist
+      - name: Streamlit health check
+        run: |
+          streamlit run app.py --server.headless true --server.port 8501 > streamlit.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8501/_stcore/health > /dev/null; then
+              echo "healthy after ${i}s"
+              curl -sf http://localhost:8501/ > /dev/null
+              exit 0
+            fi
+            sleep 1
+          done
+          cat streamlit.log
+          exit 1

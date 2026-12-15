@@ -1,12 +1,17 @@
 # poker-sim roadmap
 
-Branch `poker-sim` in `mpsoto/portfolio-simulation`. Folder is self-contained; nothing on `main` depends on it.
+Its own repository since 15 Dec 2026 (it began as a folder on a branch of `mpsoto/portfolio-simulation`).
 
 ## Done
 - Python engine, lesson picker, Manim video replay (`run.py`, `replay/scene.py`)
 - Web replayer (`web/`): JS engine port (`engine.js`, `node --test web/engine.test.js`), quiz-first decisions,
   KaTeX math, floating equity / pot-odds badges and chip deltas on the table, hindsight chart, "Deal a new hand",
   opening quote screen. Build with `python3 web/build.py`.
+
+- Streamlit app (`app.py`): landing page with the summary and the MIT "start here" links, the replayer embedded,
+  a session simulator (`pokersim/session.py`) whose top lessons load into the replayer.
+- Offline, installable web build (`python3 web/build.py --dist`): vendored KaTeX, manifest, service worker, icons,
+  safe-area layout. Capacitor config and a generated `ios/` Xcode project. Not built or run on iOS: `docs/IOS.md`.
 
 ## 1. Numbers floating on the card interface
 Goal: the math lives on the table, not in a side panel, so the phone layout is one screen.
@@ -48,7 +53,8 @@ Levels gate both content and opponents:
 - State must persist across devices, so it needs a backend (accounts + a small DB); localStorage only for a demo.
 
 ## 5. Smooth, real card-game feel on a phone
-- PWA first (installable, offline, full screen), then wrap with Capacitor for app stores if wanted.
+- PWA first (installable, offline, full screen), then wrap with Capacitor for app stores if wanted. (Both set up;
+  the iOS build itself is still to do on a Mac.)
 - Portrait table layout, thumb-zone action buttons (fold / call / raise with a bet slider), haptics on deal and bet.
 - Animations on transform and opacity only, 60 fps; a sprite sheet or one SVG symbol set for cards; preload fonts.
 - Run equity Monte Carlo in a Web Worker so the UI never blocks; later compile the evaluator to WASM.
@@ -62,3 +68,4 @@ Levels gate both content and opponents:
 
 ## Next slice
 Hero plays live (the user makes each decision in a fresh simulated hand instead of a bot), with the chip bankroll.
+This is also what the phone app needs before an App Store submission: today it is one screen (see `docs/IOS.md`).

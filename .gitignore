@@ -2,3 +2,7 @@ runs/
 media/
 __pycache__/
 web/index.html
+.venv/
+dist/
+node_modules/
+.pytest_cache/

@@ -1,0 +1,9 @@
+{
+  "appId": "com.mpsoto.pokersim",
+  "appName": "Poker Sim",
+  "webDir": "dist",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0b0d10"
+  }
+}
