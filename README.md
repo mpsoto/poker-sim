@@ -3,6 +3,23 @@
 A heads-up no-limit hold'em simulator that picks the most instructive hand from a
 session and replays it as a 3Blue1Brown-style (Manim) animation of the math.
 
+## New to poker? Start here
+
+Two free MIT OpenCourseWare courses, both with full video lectures. Watch them in this order.
+
+1. **[How to Win at Texas Hold'em Poker](https://ocw.mit.edu/courses/15-s50-how-to-win-at-texas-holdem-poker-january-iap-2016/)**
+   (MIT 15.S50, January 2016, Will Ma). The poker and maths concepts needed to play hold'em well. Begin with
+   [Lecture 1: Overview and Introduction](https://ocw.mit.edu/courses/15-s50-how-to-win-at-texas-holdem-poker-january-iap-2016/resources/lecture-1-overview-and-introduction/);
+   its [study materials](https://ocw.mit.edu/courses/15-s50-how-to-win-at-texas-holdem-poker-january-iap-2016/pages/study-materials/)
+   page lists books to read alongside.
+2. **[Poker Theory and Analytics](https://ocw.mit.edu/courses/15-s50-poker-theory-and-analytics-january-iap-2015/)**
+   (MIT 15.S50, January 2015, Kevin Desmond and guests). Poker theory and its use in investment management and trading.
+   Begin with [Introduction to Poker Theory](https://ocw.mit.edu/courses/15-s50-poker-theory-and-analytics-january-iap-2015/resources/introduction-to-poker-theory),
+   then Basic Strategy (position, pot odds, semi-bluffing). [Lecture notes](https://ocw.mit.edu/courses/15-s50-poker-theory-and-analytics-january-iap-2015/pages/lecture-notes)
+   are posted with the videos.
+
+This simulator replays the idea both courses build on: call when your equity is above the pot odds, `c / (P + c)`.
+
 ## Run
 
 ```bash
