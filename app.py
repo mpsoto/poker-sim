@@ -17,10 +17,10 @@ st.markdown("**Play a hold'em hand, or replay one, and work out every decision f
 st.caption("Play money only. A teaching tool: nothing here involves real stakes, deposits or prizes.")
 
 st.markdown(
-    "A heads-up no-limit hold'em simulator. You play the button against a loose opponent and make each decision "
+    "A heads-up no-limit hold'em simulator. You swap seats every hand and make each decision "
     "yourself; after each one the app shows the math for that spot: your equity against his likely hands, the price "
     "the pot is offering, and what your choice cost in expected value. A play-money bankroll follows your results "
-    "and refills when you pass a pot-odds lesson. It can also replay hands a simple bot played strictly by the "
+    "and refills when you pass a lesson set. It can also replay hands a simple bot played strictly by the "
     "math, and at the end of every hand it shows what the math estimated against what was actually true.")
 c = st.columns(3)
 c[0].markdown("**1. The rule**  \nCall when your equity is above the pot odds, $\\dfrac{c}{P + c}$.")

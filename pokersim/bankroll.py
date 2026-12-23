@@ -76,6 +76,11 @@ def drill_spot(rng) -> dict:
     return {"pot": pot, "call": call, "eq": eq, "answer": drill_answer(pot, call, eq)}
 
 
+def seat_for(hand: int) -> str:
+    """Which seat the hero has: the button on odd hands, the big blind on even ones."""
+    return "button" if hand % 2 else "big"
+
+
 def lesson_of(s: dict) -> str:
     """The lesson that counts towards the next level: pot odds at level 1, preflop ranges from level 2."""
     return "odds" if s["level"] == 1 else "preflop"

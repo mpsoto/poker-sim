@@ -77,11 +77,21 @@ VIEWS = [
     ("river", ["4h", "3d"], ["Ks", "7d", "2c", "2d", "9s"], 30, 10, 0, 10, 12, True, 1, [CALLED, (5, 0, 20, True, "bet")]),
     ("river", ["Kh", "Td"], ["Ks", "7d", "2c", "2d", "9s"], 30, 10, 0, 10, 60, True, 1, [CALLED, BET, (5, 0, 20, True, "bet")]),
 ]
+OPENED, LIMPED = (0, 0.5, 1.5, True, "raise"), (0, 0.5, 1.5, True, "call")
+VIEWS = [v + (False,) for v in VIEWS] + [
+    # the big blind; the last value says whether he acts after the hero
+    ("preflop", ["9d", "8d"], [], 3.5, 1.5, 1, 2.5, 99, True, 2, [OPENED], False),
+    ("preflop", ["Ah", "Qd"], [], 2, 0, 1, 1, 99, True, 1, [LIMPED], False),
+    ("flop", ["Ah", "Kh"], ["Ks", "7d", "2c"], 5, 0, 0, 0, 97.5, True, 0, [OPENED], True),
+    ("flop", ["9h", "8h"], ["7h", "6h", "2c"], 8.5, 3.5, 0, 3.5, 97.5, True, 1, [OPENED, BET], False),
+    ("turn", ["Qh", "Jd"], ["Ks", "7d", "2c", "2d"], 15, 0, 0, 0, 5.5, True, 0, [LIMPED, (3, 3, 8, True, "call")], True),
+    ("river", ["4h", "3d"], ["Ks", "7d", "2c", "2d", "9s"], 30, 0, 0, 0, 60, True, 0, [OPENED, CHECKED], True),
+]
 
 
 def price(row, opp="table"):
-    *v, n_bets, hist = row
-    v = View(*v, None, n_bets)
+    *v, n_bets, hist, first = row
+    v = View(*v, None, n_bets, first)
     return price_actions(v, [(a, size_for(a, v)) for a in legal_actions(v)], opp, hist)
 
 
@@ -108,10 +118,49 @@ def test_opponents_play_like_their_numbers():
         assert abs(share(3000, opened, "call", "raise") - o["plays"]) < 0.03
         assert abs(share(3000, opened, "raise") - o["reraise"]) < 0.03
         assert abs(share(3000, limped, "raise") - o["attack"]) < 0.03
+        button = lambda: View("preflop", rng.sample(deck, 2), [], 1.5, 0.5, 0.5, 1, 99.5, True)
+        assert abs(share(3000, button, "raise") - o["open"]) < 0.03
+        assert abs(share(3000, button, "raise", "call") - o["enter"]) < 0.03
     river = ["Ks", "7d", "2c", "2d", "9s"]
     bets = [sum(VillainBot(rng, o["id"]).decide(View("river", rng.sample([c for c in deck if c not in river], 2), river, 5, 0, 0, 0, 90, True))[0] == "bet"
                 for _ in range(400)) / 400 for o in OPPONENTS]
     assert bets[1] < bets[0] < bets[2]                                 # tight, regular, fighter
+
+
+def test_checking_first_is_worth_what_he_does_next():
+    row = VIEWS[-1]                                                    # nothing on the river, first to act
+    last = price(row[:-1] + (False,), "fighter")["evs"]["check"]
+    assert price(row, "fighter")["evs"]["check"] < last                # his bluffs take the pot away from a hand that must fold
+    strong = ("river", ["Ah", "Ad"]) + row[2:]
+    assert price(strong, "fighter")["evs"]["check"] > price(strong[:-1] + (False,), "fighter")["evs"]["check"]
+    assert price(strong, "fighter")["evs"]["check"] > price(strong, "tight")["evs"]["check"]
+
+
+def test_big_blind_hands_play_by_the_rules():
+    rng, walks = random.Random(5), 0
+    for i in range(24):
+        opp, choices = OPPONENTS[i % 3]["id"], []
+        r = play_hand(i, i * 31 + 1, choices, opp=opp, seat="big")
+        while r.get("pending"):
+            assert "villain" not in r and r["seat"] == "big"
+            options = [x["action"] for x in r["view"]["options"]]
+            assert options[0] == ("fold" if r["view"]["to_call"] else "check") and not (r["view"]["street"] == "preflop" and "bet" in options)
+            choices.append(rng.choice(options[-2:]))
+            r = play_hand(i, i * 31 + 1, choices, opp=opp, seat="big")
+        first = {}
+        for e in r["events"]:
+            first.setdefault(e["street"], e["actor"])
+        assert first.pop("preflop") == "villain" and set(first.values()) <= {"hero"}
+        spent = dict(hero=0.0, villain=0.0)
+        for street in {e["street"] for e in r["events"]}:
+            for who, blind in (("hero", 1), ("villain", 0.5)):
+                spent[who] += max([e["to"] for e in r["events"] if e["street"] == street and e["actor"] == who] + [blind if street == "preflop" else 0])
+        assert sum(spent.values()) == pytest.approx(r["result"]["pot"])
+        if not r["decisions"]:
+            walks += 1
+            assert r["result"]["hero_net"] == 0.5
+    assert walks
+    assert [B.seat_for(n) for n in (1, 2, 3)] == ["button", "big", "button"]
 
 
 def test_who_sits_down():
@@ -122,8 +171,8 @@ def test_who_sits_down():
 PRICE_JS = """
 const E = require("./web/engine.js");
 const rows = JSON.parse(require("fs").readFileSync(0, "utf8")), out = {};
-for (const o of E.OPPONENTS) out[o.id] = rows.map(([street, hole, board, pot, toCall, myBet, oppBet, stack, canRaise, nBets, hist]) => {
-  const p = E.priceActions({ street, hole, board, pot, toCall, myBet, oppBet, stack, canRaise, nBets }, o.id, hist);
+for (const o of E.OPPONENTS) out[o.id] = rows.map(([street, hole, board, pot, toCall, myBet, oppBet, stack, canRaise, nBets, hist, first]) => {
+  const p = E.priceActions({ street, hole, board, pot, toCall, myBet, oppBet, stack, canRaise, nBets, first }, o.id, hist);
   return { ...p, why: E.priceReason(p), range: E.rangeText(o.id, hist) };
 });
 const seats = [1, 2, 3, 6].map(n => [0, 0.4, 0.99].map(u => E.opponentFor(n, u)));
@@ -141,7 +190,7 @@ def test_opponents_and_pricing_match_the_javascript_engine():
     for o in OPPONENTS:
         for row, x in zip(VIEWS, js["out"][o["id"]]):
             py = price(row, o["id"])
-            assert x["best"] == py["best"] and x["why"] == reason(py) and x["range"] == range_text(o["id"], row[-1])
+            assert x["best"] == py["best"] and x["why"] == reason(py) and x["range"] == range_text(o["id"], row[-2])
             assert x["eq"] == pytest.approx(py["equity"], abs=1e-9)
             assert x["evs"] == pytest.approx(py["evs"], abs=1e-9), (o["id"], row)
 
@@ -245,3 +294,29 @@ def test_replay_offers_a_call_against_a_preflop_reraise():
       console.log(JSON.stringify({reraised, bad}));"""
     out = json.loads(subprocess.run(["node", "-e", js, str(ROOT / "web" / "engine.js")], capture_output=True, text=True, check=True).stdout)
     assert out["reraised"] > 0 and out["bad"] == []
+
+
+def test_a_new_street_is_shown_before_the_hero_is_asked():
+    """In the big blind the hero acts first after the flop, so no event has revealed the street yet. The steps a waiting
+    hand shows must also be the first steps of the same hand once he has acted."""
+    html = (ROOT / "web" / "template.html").read_text()
+    fns = "".join(re.search(rf"^function {f}\(.*?^\}}", html, re.S | re.M).group(0) + "\n" for f in ("buildSteps", "askSteps"))
+    js = fns + """
+      const E = require(process.argv[1]), N = { preflop: 0, flop: 3, turn: 4, river: 5 }; let asked = 0;
+      for (const seat of ["button", "big"]) for (let i = 0; i < 12; i++) {
+        const choices = []; let before = null;
+        for (;;) {
+          const r = E.playHand(i, i * 7919 + 3, { choices, seat }), h = { events: r.events, decisions: r.decisions };
+          const steps = r.pending ? askSteps(h, r.view) : buildSteps(h);
+          if (before && before.some((t, k) => t !== steps[k].t + (steps[k].street || ""))) throw new Error("steps moved " + seat + i);
+          if (!r.pending) break;
+          const dealt = steps.filter(s => s.t === "deal").map(s => N[s.street]).pop() || 0;
+          if (dealt !== r.board.length) throw new Error(`asked with ${dealt} of ${r.board.length} cards shown ${seat}${i}`);
+          before = steps.slice(0, -1).map(s => s.t + (s.street || "")); asked++;
+          choices.push(r.view.call ? "call" : "check");
+        }
+      }
+      console.log(asked);"""
+    run = subprocess.run(["node", "-e", js, str(ROOT / "web" / "engine.js")], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert int(run.stdout) > 40

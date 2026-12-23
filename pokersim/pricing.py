@@ -4,8 +4,9 @@ the two number for number.
 A function of what the hero can see: his cards, the board, who the opponent is and what he has done in this hand. Every
 hand the opponent could hold is weighted by how likely he was to act that way with it (opponents.py). Boards still to come
 are all enumerated on the turn and sampled on the flop (RUNOUTS of them); before the flop the equity of each hand against
-each other hand is read from web/preflop.json. A bet or raise is priced against his chances of folding, calling and raising back; after a raise back the hero calls or folds. No chips are
-assumed to go in on later streets."""
+each other hand is read from web/preflop.json. A bet or raise is priced against his chances of folding, calling and
+raising back; after a raise back the hero calls or folds. When he acts after the hero (v.first), a check is priced against
+his betting: the hero then folds, calls or raises, whichever is best. No chips are assumed to go in on later streets."""
 from __future__ import annotations
 
 import json
@@ -143,7 +144,7 @@ def _table(hole: tuple, board: tuple):
 
 
 @lru_cache(maxsize=256)
-def _price(preflop, hole, board, pot, to_call, my_bet, opp_bet, stack, n_bets, sizes, opp, hist) -> dict:
+def _price(preflop, hole, board, pot, to_call, my_bet, opp_bet, stack, n_bets, first, sizes, opp, hist) -> dict:
     o = BY_ID[opp]
     ids, pct, eqs, s = _table(hole, board)
     w = np.ones(len(ids))
@@ -160,29 +161,31 @@ def _price(preflop, hole, board, pot, to_call, my_bet, opp_bet, stack, n_bets, s
     top = my_bet + stack
     eq, evs, fold_pct = float((w * eqs).sum()), {}, None
 
-    def respond(put, to, his):
-        """Chances that he folds, calls and raises back, the equity against the last two, and the value after a raise back."""
-        f, c, u = odds(o, preflop, his, pot + put, n_bets + (his > 0) < 3 and to < top, pct, s)
-        p_c, p_u = float((w * c).sum()), float((w * u).sum())
-        e_c = float((w * c * eqs).sum()) / p_c if p_c else 0.0
-        e_u = float((w * u * eqs).sum()) / p_u if p_u else 0.0
+    def put_in(q, pot, my, his0, to, bets):
+        """The value of putting chips in while he still gets to act, over the hands weighted by q; and how often he folds."""
+        put, his = to - my, to - his0
+        f, c, u = (q * x for x in odds(o, preflop, his, pot + put, bets + (his > 0) < 3 and to < top, pct, s))
         t3 = min(round(to * 3 * 2) / 2, top)
-        back = max(-put, e_u * (pot - my_bet - opp_bet + 2 * t3) - (t3 - my_bet))
-        return float((w * f).sum()), p_c, e_c, p_u, back
+        back = max(-put * u.sum(), (u * eqs).sum() * (pot - my - his0 + 2 * t3) - (t3 - my) * u.sum())
+        return float(f.sum() * pot + (c * eqs).sum() * (pot + put + his) - c.sum() * put + back), float(f.sum())
 
     for action, to in sizes:
         if action == "fold":
             evs[action] = 0.0
-        elif action == "check":
+        elif action == "check" and not first:
             evs[action] = eq * pot
+        elif action == "check":  # he checks behind, or bets and the hero does what is best
+            b = dict(sizes)["bet"]
+            _, quiet, bet = (w * x for x in odds(o, False, 0, pot, True, pct, s))
+            evs[action] = float((quiet * eqs).sum() * pot) + max(
+                0.0, float((bet * eqs).sum() * (pot + 2 * b) - bet.sum() * b),
+                put_in(bet, pot + b, 0, b, min(round(b * 3 * 2) / 2, top), 1)[0] if b < top else 0.0)
         elif action == "call" and not (preflop and opp_bet == 1):
             evs[action] = eq * (pot + to_call) - to_call
-        else:  # a bet, a raise, or just calling the big blind: he still gets to act
-            put, his = to - my_bet, to - opp_bet
-            p_f, p_c, e_c, p_u, back = respond(put, to, his)
-            if his > 0:
-                fold_pct = p_f
-            evs[action] = p_f * pot + p_c * (e_c * (pot + put + his) - put) + p_u * back
+        else:  # a bet, a raise, or just calling the big blind
+            evs[action], folds = put_in(w, pot, my_bet, opp_bet, to, n_bets)
+            if to > opp_bet:
+                fold_pct = folds
     return dict(equity=eq, evs=evs, fold_pct=fold_pct, best=max(evs, key=evs.get))
 
 
@@ -191,24 +194,30 @@ def price_actions(v, sizes: list, opp: str = "table", hist: tuple = ()) -> dict:
     its legal (action, size) pairs. hist: his actions so far, as (board cards out, what he faced, the pot, whether he could
     raise, action)."""
     return _price(v.street == "preflop", tuple(v.hole), tuple(v.board), v.pot, v.to_call, v.my_bet, v.opp_bet, v.stack,
-                  v.n_bets, tuple(sizes), opp, tuple(hist))
+                  v.n_bets, v.first, tuple(sizes), opp, tuple(hist))
 
 
 def range_text(opp: str, hist: tuple = ()) -> str:
     """His likely hands in words."""
-    o, pre, after = BY_ID[opp], "any two cards", []
+    o, top, low, after = BY_ID[opp], 1.0, 0.0, []
     p = lambda x: f"{math.floor(x * 100 + 0.5)}%"
     for n, faced, _, could_raise, action in hist:
+        first = faced == 0.5
         if n:
             done = dict(check="checked", call="called on", bet="bet", **{"raise": "raised"})[action]
             after.append(f"{done} the {({3: 'flop', 4: 'turn', 5: 'river'})[n]}")
         elif action == "raise":
-            pre = f"his best {p(o['reraise'] if faced else o['attack'])} of hands"
+            top = min(top, o["open"] if first else o["reraise"] if faced else o["attack"])
         elif action == "call":
-            pre = f"his best {p(o['plays'] if faced <= 1.5 else o['plays_big'])} of hands"
-            pre += f", without the top {p(o['reraise'])} he re-raises" if could_raise else ""
-        elif o["attack"]:
-            pre = f"hands outside his best {p(o['attack'])}"
+            top = min(top, o["enter"] if first else o["plays"] if faced <= 1.5 else o["plays_big"])
+            if could_raise:
+                low = max(low, o["open"] if first else o["reraise"])
+        else:
+            low = o["attack"]
+    if top < 1:
+        pre = f"his best {p(top)} of hands" + (f", without the top {p(low)} he would raise" if low else "")
+    else:
+        pre = f"hands outside his best {p(low)}" if low else "any two cards"
     return pre + ("; he " + ", ".join(after) if after else "")
 
 

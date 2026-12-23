@@ -57,7 +57,7 @@ manim -qm replay/scene.py HandReplay   # renders runs/lesson.json
 
 The table has three modes.
 
-- **Play.** A fresh hand is dealt and you are on the button. At each decision you choose (fold, check, call, bet
+- **Play.** A fresh hand is dealt. You swap seats every hand: the button one hand, the big blind the next. At each decision you choose (fold, check, call, bet
   or raise, at the engine's fixed sizes) and then see the math for that spot: equity against his range, the price
   the pot offers, what the math would have done, and the expected value your choice gave up. After the hand the
   chart compares each estimate with what was true. A hand in progress survives a reload.
@@ -83,17 +83,18 @@ Every action is priced: folding, checking, calling, betting and raising each get
 opponent (`pokersim/pricing.py`, the same in `web/engine.js`). The loss is the gap between your choice and the best one; a
 gap within 2% of the pot counts as nothing. Every hand he could hold is weighted by how likely he was to act as he has with
 it, and a bet or raise counts his chances of folding, calling and raising back. No chips are assumed to go in on later
-streets. The level rule was set by simulation so that never folding or betting, folding to every bet, always raising and
+streets. In the big blind you act first, so checking is priced by what he may do next and your best answer to it. When he
+folds his button before you have a decision, you collect the blind and the next hand is dealt. The level rule was set by simulation so that never folding or betting, folding to every bet, always raising and
 random play do not pass, while the best-priced play does. The bot in Replay follows a simpler rule, so its choices are
 sometimes not the best-priced ones.
 
 Three opponents (`pokersim/opponents.py`). The advice is tuned to the one you face, so it differs between them:
 
-| Opponent | Seen at | Plays against a raise | Re-raises | Raises when you just call | Bluffs a street |
-|---|---|---|---|---|---|
-| A loose regular | level 1, and 3 up | 67% | 7% | never | 10% |
-| A tight player | level 2, and 3 up | 41% | 4% | 18% | 3% |
-| A fighter | level 3 up | 77% | 25% | 64% | 35% |
+| Opponent | Seen at | On the button: raises / just calls / folds | Plays against a raise | Re-raises | Raises when you just call | Bluffs a street |
+|---|---|---|---|---|---|---|
+| A loose regular | level 1, and 3 up | 24% / 55% / 21% | 67% | 7% | never | 10% |
+| A tight player | level 2, and 3 up | 25% / 24% / 50% | 41% | 4% | 18% | 3% |
+| A fighter | level 3 up | 77% / 0% / 23% | 77% | 25% | 64% | 35% |
 
 Chips are one currency that is never sold and never paid out. Progress is kept in the browser's storage on the
 device; there are no accounts.
@@ -110,7 +111,8 @@ node --test web/engine.test.js    # JavaScript engine: the same checks for live 
 - `pokersim/cards.py`: deck, 7-card evaluator, Chen-formula preflop ranking
 - `pokersim/equity.py`: exact equity vs a known hand, Monte Carlo equity vs a
   modelled range (`Range`: top-X% preflop, "connected to board" after aggression)
-- `pokersim/engine.py`: hero (button) vs villain (big blind). The hero bot plays strictly
+- `pokersim/engine.py`: hero vs villain, with the hero on the button or in the big blind (the bot sessions and
+  Replay use the button). The hero bot plays strictly
   by pot odds and equity vs range and logs its math; the villain bot is a loose regular.
   Each street also records hero's *true* equity vs villain's real cards.
   With a list of the hero's choices, `play_hand` plays those instead of the bot's, pauses when they run out, and
@@ -129,7 +131,7 @@ node --test web/engine.test.js    # JavaScript engine: the same checks for live 
 
 ## Known simplifications
 
-Heads-up only, hero always on the button, fixed bet sizes (2/3 pot, 3x raises), a crude range model, and a
+Heads-up only, fixed bet sizes (2/3 pot, 3x raises), a crude range model, and a
 rule-based advisor and opponent rather than a solver. The opponents' numbers are made
 up, not fitted to real hands, and levels 3 to 6 have no lesson of their own yet. The preflop charts assume no more chips go in later in the
 hand, which flatters weak hands a little. These are the next things to improve.

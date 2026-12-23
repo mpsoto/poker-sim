@@ -59,7 +59,7 @@ body.notable .panel{border:0;padding:0;min-height:0}
 <header>
   <div class="top"><h1>Poker Sim</h1><div class="bank" id="bank" aria-label="Level and play-money bankroll"></div></div>
   <nav class="modes" id="modes" aria-label="Mode"><button data-m="play">Play</button><button data-m="replay">Replay</button><button data-m="drill">Lessons</button></nav>
-  <p class="sub only-play" style="font-size:14px;margin-bottom:4px">You are on the button. Each opponent plays his own way, and the math you see is worked out against him. Choose first, then see the math for that spot. Play money only: chips are never sold and never paid out.</p>
+  <p class="sub only-play" style="font-size:14px;margin-bottom:4px">You swap seats every hand. Each opponent plays his own way, and the math you see is worked out against him. Choose first, then see the math for that spot. Play money only: chips are never sold and never paid out.</p>
   <div class="only-replay">
   <p class="sub">Step through a simulated hand. At each of your decisions, make your call first, then see the math: equity against his range, the price the pot offers, and what was really true.</p>
   <div class="hands" id="hands" role="group" aria-label="Choose a hand"></div>
@@ -168,8 +168,16 @@ function buildSteps(h){
   return s;
 }
 
+// The same for a hand that waits for the hero. If he is first to act on a new street, its cards come before the question.
+function askSteps(h, view){
+  const s = buildSteps(h), last = h.events[h.events.length-1]; s.pop();
+  if (view.s !== (last ? last.s : "preflop")) s.push({t:"deal", street:view.s});
+  s.push({t:"ask", view});
+  return s;
+}
+
 function stateAt(n){
-  const st = {board:0, pot:1.5, act:{hero:"",villain:""}, reveal:false, street:"preflop", fresh:-1, inv:{hero:.5,villain:1}};
+  const st = {board:0, pot:1.5, act:{hero:"",villain:""}, reveal:false, street:"preflop", fresh:-1, inv:H.seat==="big" ? {hero:1,villain:.5} : {hero:.5,villain:1}};
   let prev = {hero:0, villain:0};
   const nb = {flop:3, turn:4, river:5};
   for (let j=1; j<=n; j++){
@@ -197,7 +205,7 @@ function cardSVG(c, x, y, up, cls){
 function drawTable(st){
   const cx = 210, out = [];
   out.push(`<ellipse cx="${cx}" cy="166" rx="200" ry="134" fill="var(--felt)" stroke="var(--teal)" stroke-width="2.5"/>`);
-  out.push(`<text x="${cx}" y="18" text-anchor="middle" font-size="14" fill="var(--red)">${H.opp ? esc(PE.opponent(H.opp).name) : "Villain"} (big blind)${H.stack ? " \u00b7 " + num(H.stack - st.inv.villain) + " bb behind" : ""}</text>`);
+  out.push(`<text x="${cx}" y="18" text-anchor="middle" font-size="14" fill="var(--red)">${H.opp ? esc(PE.opponent(H.opp).name) : "Villain"} (${H.seat==="big" ? "button" : "big blind"})${H.stack ? " \u00b7 " + num(H.stack - st.inv.villain) + " bb behind" : ""}</text>`);
   H.villain.forEach((c,i) => out.push(cardSVG(c, cx-40+i*42, 32, st.reveal, st.reveal && k===steps.length-1 ? "newcard":"")));
   out.push(`<text x="${cx}" y="108" text-anchor="middle" font-size="15" fill="var(--red)">${esc(st.act.villain)}</text>`);
   const fresh = {flop:[0,1,2], turn:[3], river:[4]}[st.fresh] || [];
@@ -212,7 +220,7 @@ function drawTable(st){
     out.push(`<g class="badge"><rect x="${cx+52}" y="250" width="70" height="34" rx="17" fill="#10202a" stroke="var(--blue)"/><text x="${cx+87}" y="266" text-anchor="middle" font-size="15" font-weight="700" fill="var(--blue)">${Math.round(d.eq*100)}%</text><text x="${cx+87}" y="279" text-anchor="middle" font-size="9" fill="var(--mute)">equity</text></g>`);
     if (d.req != null) out.push(`<g class="badge"><rect x="${cx+68}" y="180" width="78" height="34" rx="17" fill="#1d1d0c" stroke="var(--yel)"/><text x="${cx+107}" y="196" text-anchor="middle" font-size="15" font-weight="700" fill="var(--yel)">${Math.round(d.req*100)}%</text><text x="${cx+107}" y="209" text-anchor="middle" font-size="9" fill="var(--mute)">needed</text></g>`);
   }
-  out.push(`<text x="${cx}" y="324" text-anchor="middle" font-size="14" fill="var(--blue)">You (button)${H.stack ? " \u00b7 " + num(H.stack - st.inv.hero) + " bb behind" : ""}</text>`);
+  out.push(`<text x="${cx}" y="324" text-anchor="middle" font-size="14" fill="var(--blue)">You (${H.seat==="big" ? "big blind" : "button"})${H.stack ? " \u00b7 " + num(H.stack - st.inv.hero) + " bb behind" : ""}</text>`);
   $("table").innerHTML = out.join("");
 }
 
@@ -250,7 +258,7 @@ function drawPanel(){
         html += `<div class="math ${d.evc>=0?"ev-pos":"ev-neg"}">${tex(`EV(\\text{call})=e\\,(P+c)-c=${d.eq.toFixed(2)}\\cdot ${+(d.pot+d.call).toFixed(1)}-${d.call}=${sgn}${Math.abs(d.evc).toFixed(1)}`)}</div>`;
       }
       else if (d.evs) html += `<p class="fb">Equity alone does not settle this one: he can still raise after you call. The values below count that.</p>`;
-    } else html += `<p class="fb">With no bet to face, compare your equity with about 50%: above it, betting tends to win money from his calling range; below it, a bet pays only if he folds often enough.</p>`;
+    } else html += `<p class="fb">With no bet to face, compare your equity with about 50%: above it, betting tends to win money from his calling range; below it, a bet pays only if he folds often enough.${H.seat==="big" && d.s!=="preflop" ? " You act first, so the value of checking counts what he may do next, and your best answer to it." : ""}</p>`;
     const word = {raise:"Raise",bet:"Bet",call:"Call",check:"Check",fold:"Fold"}[d.act];
     let fb = "";
     if (ans && ans !== "skip"){
@@ -279,16 +287,16 @@ function drawPanel(){
     return;
   }
   const lesson = H.lesson ? `<p class="idle"><strong>Lesson:</strong> ${esc(H.lesson)}</p>` : "";
-  p.innerHTML = k===0 ? `<h2>Hand #${H.id}</h2>${lesson}<p class="idle">You are on the button with ${H.hero.map(c=>c[0]+SUIT[c[1]]).join(" ")}. Press <strong>&#x25B6;&#x25B6;</strong> or the right arrow key to step through. At each of your decisions you'll be asked for your call first.</p>`
+  p.innerHTML = k===0 ? `<h2>Hand #${H.id}</h2>${lesson}<p class="idle">You are ${H.seat==="big" ? "in the big blind" : "on the button"} with ${H.hero.map(c=>c[0]+SUIT[c[1]]).join(" ")}. Press <strong>&#x25B6;&#x25B6;</strong> or the right arrow key to step through. At each of your decisions you'll be asked for your call first.</p>`
     : `<h2>Hand #${H.id}</h2>${lesson}<p class="idle">${x.t==="deal" ? "Dealing the " + x.street + "." : esc(verb(x.e)) + "."}</p>`;
 }
 
 // ---- Hero plays live ----
 function liveAdvance(){
-  const L = S.live, r = PE.playHand(L.id, L.seed, {choices:L.choices, stack:L.stack, opp:L.opp});
+  const L = S.live, r = PE.playHand(L.id, L.seed, {choices:L.choices, stack:L.stack, opp:L.opp, seat:L.seat});
   if (r.pending){
-    H = {id:r.id, live:true, stack:r.stack, opp:r.opp, hero:r.hero, villain:["",""], runout:r.board, events:r.events, decisions:r.decisions, truth:[], result:null, lesson:""};
-    steps = buildSteps(H); steps[steps.length-1] = {t:"ask", view:r.view};
+    H = {id:r.id, live:true, stack:r.stack, opp:r.opp, seat:r.seat, hero:r.hero, villain:["",""], runout:r.board, events:r.events, decisions:r.decisions, truth:[], result:null, lesson:""};
+    steps = askSteps(H, r.view);
     return;
   }
   H = lastLive = r; steps = buildSteps(H);
@@ -298,9 +306,17 @@ function liveAdvance(){
 }
 function newLive(){
   stop(); lastSettle = null; awaiting = false;
-  const stack = PE.handStack(S);
-  if (!stack){ H = lastLive = null; render(); return; }
-  S = {...S, live:{id:S.hands+1, seed:(Math.random()*4294967296)>>>0, stack, opp:PE.opponentFor(S.level, Math.random()), choices:[]}};
+  let walk = "";
+  for (;;){
+    const stack = PE.handStack(S), id = S.hands + 1, opp = PE.opponentFor(S.level, Math.random()), seat = PE.seatFor(id);
+    if (!stack){ H = lastLive = null; render(); return; }
+    const live = {id, seed:(Math.random()*4294967296)>>>0, stack, opp, seat, choices:[]}, r = PE.playHand(id, live.seed, {choices:[], stack, opp, seat});
+    if (r.pending || r.decisions.length){ S = {...S, live:{...live, walk}}; break; }
+    // he folded before you had anything to decide: collect the blind and deal on
+    const bb = PE.levelOf(S).bb, out = PE.settle(S, r.result.hero_net, []);
+    S = out.state;
+    walk = `In hand #${id}, ${PE.opponent(opp).name.toLowerCase()} folded on the button before you had a decision: +${num(r.result.hero_net * bb)} chip${r.result.hero_net * bb === 1 ? "" : "s"}.${out.leveled ? ` You are now at level ${S.level}: ${PE.levelOf(S).name}.` : ""}`;
+  }
   liveAdvance(); k = steps.length-1; saveState(); render();
 }
 function choose(act){ S.live.choices.push(act); const was = k; liveAdvance(); k = was; awaiting = true; saveState(); render(); }
@@ -313,7 +329,7 @@ function drawAsk(p, v){
   const L = PE.levelOf(S), label = o => ({fold:"Fold", check:"Check", call:"Call " + num(v.call), bet:"Bet " + num(o.to), raise:"Raise to " + num(o.to)}[o.act]);
   const facing = v.call > 0 ? `<strong>${num(v.call)} bb</strong> to call into a <strong>${num(v.pot)} bb</strong> pot.` : `No bet to face. The pot is <strong>${num(v.pot)} bb</strong>.`;
   const O = PE.opponent(H.opp);
-  p.innerHTML = `<h2>Your move &middot; ${cap(v.s)}</h2><p class="range">${esc(O.name)}: ${esc(O.about)}.</p><p>${facing} What do you do?</p><div class="quiz">${v.options.map(o => `<button data-o="${o.act}">${label(o)}</button>`).join("")}</div><p class="fb">Hand #${H.id} &middot; level ${L.n}, ${esc(L.name)} &middot; 1 bb = ${L.bb} chips</p>`;
+  p.innerHTML = `<h2>Your move &middot; ${cap(v.s)}</h2><p class="range">${esc(O.name)}: ${esc(O.about)}.</p>${S.live.walk && !S.live.choices.length ? `<p class="fb">${esc(S.live.walk)}</p>` : ""}<p>${v.s === "preflop" ? `You are ${H.seat==="big" ? "in the big blind: he acts first now, and you act first from the flop on" : "on the button: you act first now, and last from the flop on"}. ` : ""}${facing} What do you do?</p><div class="quiz">${v.options.map(o => `<button data-o="${o.act}">${label(o)}</button>`).join("")}</div><p class="fb">Hand #${H.id} &middot; level ${L.n}, ${esc(L.name)} &middot; 1 bb = ${L.bb} chips</p>`;
   p.querySelectorAll(".quiz button").forEach(b => b.onclick = () => choose(b.dataset.o));
 }
 function progressLine(){
@@ -342,11 +358,12 @@ const chartOf = id => RANGES.charts.find(c => c.id === id), oppOf = c => RANGES.
 function gridHTML(c, hand){
   const cells = RANGES.hands.map((h,i) => { const ev = c.ev[i], b = PE.bestOf(ev), near = Object.keys(ev).some(a => a !== b && PE.evLoss(ev, a, c.pot) === 0);
     return `<span class="${b}${near ? " near" : ""}${h === hand ? " me" : ""}" title="${h}: ${b}${near ? " (close)" : ""}">${h}</span>`; }).join("");
-  const key = (c.kind === "open" ? [["#b8481f","raise"],["#1f6f8a","call"],["#242a31","fold"]] : [["#1f6f8a","call"],["#242a31","fold"]]).map(([x,t]) => `<span><i style="background:${x}"></i>${t}</span>`).join("");
+  const key = (c.kind !== "reraise" ? [["#b8481f","raise"],["#1f6f8a","call"],["#242a31","fold"]] : [["#1f6f8a","call"],["#242a31","fold"]]).map(([x,t]) => `<span><i style="background:${x}"></i>${t}</span>`).join("");
   return `<div class="grid" role="img" aria-label="Best action for all 169 starting hands">${cells}</div><div class="key">${key}<span>faded: too close to matter</span><span>s suited, o offsuit</span></div>`;
 }
 function spotText(c){
   const o = oppOf(c), p = x => Math.round(x*100) + "%";
+  if (c.kind === "defend") return `You are in the big blind and he raised to 2.5 bb on the button. It is <strong>1.5 bb</strong> to call into a <strong>3.5 bb</strong> pot, or you can raise to 7.5. He raises with the best ${p(o.open)} of hands, and ${o.plays_big >= o.open ? "calls 7.5 with all of them" : `calls 7.5 with the best ${p(o.plays_big)}`}.`;
   return c.kind === "open"
     ? `You are first to act on the button: call 0.5 bb more, raise to 2.5, or fold. He plays ${p(o.plays)} of hands against a raise and re-raises with the best ${p(o.reraise)}. If you only call, ${o.attack ? `he raises to 3 with ${p(o.attack)} of hands` : "he never raises"}.`
     : `You raised to 2.5 bb and he made it 7.5. It is <strong>5 bb</strong> to call into a <strong>10 bb</strong> pot. He re-raises with the best ${p(o.reraise)} of hands.`;
@@ -358,7 +375,7 @@ function drawRange(p, foot, wire){
   let html = lessonPicker() + `<h2>Lesson: preflop &middot; ${d.i+1} of ${R.drillSize}</h2><p class="range">${esc(oppOf(c).name)}${S.srs[key] && !d.ans ? " &middot; review" : ""}</p><p>${spotText(c)}</p>`
     + `<svg class="pair" viewBox="0 0 86 58" role="img" aria-label="Your hand: ${hand}">${cardSVG(cards[0],1,2,true)}${cardSVG(cards[1],45,2,true)}</svg>`;
   if (!d.ans){
-    p.innerHTML = html + `<div class="quiz">${Object.keys(ev).map(a => `<button data-o="${a}">${a === "raise" ? "Raise to 2.5" : a === "call" ? "Call " + (c.kind === "open" ? "0.5" : "5") : "Fold"}</button>`).join("")}</div>` + foot;
+    p.innerHTML = html + `<div class="quiz">${Object.keys(ev).map(a => `<button data-o="${a}">${a === "raise" ? "Raise to " + (c.kind === "open" ? "2.5" : "7.5") : a === "call" ? "Call " + {open:"0.5", defend:"1.5", reraise:"5"}[c.kind] : "Fold"}</button>`).join("")}</div>` + foot;
     p.querySelectorAll(".quiz button").forEach(b => b.onclick = () => {
       const ok = b.dataset.o === best; d.ans = b.dataset.o; if (ok) d.right++;
       S = {...S, srs: PE.review(S.srs, key, ok, dayNo())}; saveState(); render(); });
@@ -367,8 +384,8 @@ function drawRange(p, foot, wire){
   const ok = d.ans === best, wait = S.srs[key][1] - dayNo(), eq = Math.round((ev.call + 5) / 15 * 100);
   p.innerHTML = html + `<div class="verdict" style="color:${ok ? "var(--grn)" : "var(--red)"}">${ok ? "RIGHT" : "NOT THIS TIME"}: ${best.toUpperCase()}</div>`
     + `<div class="quiz"><button id="nextspot">${d.i === R.drillSize-1 ? "See the score" : "Next spot"}</button></div>`
-    + `<p class="why">${c.kind === "open" ? PE.priceReason({evs:ev, best, foldPct:null}) : `${hand} wins about ${eq}% against that range, and the price needs 33%, so ${best === "call" ? "calling gains" : "calling loses"} about ${num(Math.abs(ev.call))} bb.`} ${ok ? `This spot comes back in ${wait} day${wait === 1 ? "" : "s"}.` : "This spot comes back in your next set."}</p>`
-    + gridHTML(c, hand) + `<p class="fb">These values assume no more chips go in later in the hand, which flatters weak hands a little.</p>` + foot;
+    + `<p class="why">${c.kind !== "reraise" ? PE.priceReason({evs:ev, best, foldPct:null}) : `${hand} wins about ${eq}% against that range, and the price needs 33%, so ${best === "call" ? "calling gains" : "calling loses"} about ${num(Math.abs(ev.call))} bb.`} ${ok ? `This spot comes back in ${wait} day${wait === 1 ? "" : "s"}.` : "This spot comes back in your next set."}</p>`
+    + gridHTML(c, hand) + `<p class="fb">These values assume no more chips go in later in the hand, which flatters weak hands, most of all in the big blind.</p>` + foot;
   $("nextspot").onclick = nextSpot; wire();
 }
 function nextSpot(){
@@ -384,7 +401,7 @@ function newDrill(kind){
 }
 const chartBox = id => `<p class="fb">${spotText(chartOf(id))}</p>` + gridHTML(chartOf(id));
 function chartBrowser(){
-  const name = c => oppOf(c).name + (c.kind === "open" ? ": first to act" : ": he re-raised"), id = "table-open";
+  const name = c => oppOf(c).name + {open:": you are first to act", reraise:": he re-raised you", defend:": he raised your big blind"}[c.kind], id = "table-open";
   return `<label class="fb" for="which">Look at a chart</label><br><select id="which" style="font:inherit;min-height:44px;max-width:100%;background:#14181d;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:0 10px">${RANGES.charts.map(c => `<option value="${c.id}">${esc(name(c))}</option>`).join("")}</select><div id="chartbox">${chartBox(id)}</div>`;
 }
 function drawDrill(p){

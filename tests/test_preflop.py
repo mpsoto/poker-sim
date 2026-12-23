@@ -21,6 +21,8 @@ def test_charts_cover_every_hand_and_say_sensible_things():
     assert all(len(c["ev"]) == 169 for c in T["charts"])
     for c in CHART.values():
         assert P.best(c["AA"]) == P.best(c["KK"]) == ("raise" if "raise" in c["AA"] else "call")
+    raises = {o: sum(P.best(ev) == "raise" for ev in CHART[o + "-defend"].values()) for o in ("tight", "fighter")}
+    assert raises["fighter"] > raises["tight"]                          # raise more often against wide opens
     calls = {o: sum(P.best(ev) == "call" for ev in CHART[o + "-reraise"].values()) for o in ("tight", "table", "fighter")}
     assert calls["tight"] < calls["table"] < calls["fighter"]          # the wider he re-raises, the more hands call
     assert P.best(CHART["fighter-open"]["72o"]) == "fold" and P.best(CHART["fighter-reraise"]["72o"]) == "fold"
@@ -32,7 +34,8 @@ def test_charts_agree_with_live_grading():
         for hand in T["hands"]:
             hole = [hand[0] + "s", hand[1] + ("s" if hand[2:] == "s" else "h")]
             for chart, v, hist in (("open", View("preflop", hole, [], 1.5, 0.5, 0.5, 1, 99.5, True), ()),
-                                   ("reraise", View("preflop", hole, [], 10, 5, 2.5, 7.5, 97.5, False, None, 3), ((0, 1.5, 4, True, "raise"),))):
+                                   ("reraise", View("preflop", hole, [], 10, 5, 2.5, 7.5, 97.5, False, None, 3), ((0, 1.5, 4, True, "raise"),)),
+                                   ("defend", View("preflop", hole, [], 3.5, 1.5, 1, 2.5, 99, True, None, 2), ((0, 0.5, 1.5, True, "raise"),))):
                 p = price_actions(v, [(a, size_for(a, v)) for a in legal_actions(v)], o["id"], hist)
                 ev = CHART[f"{o['id']}-{chart}"][hand]
                 assert ev_loss(p["evs"], P.best(ev), v.pot + v.to_call) <= 0.05, (o["id"], chart, hand)

@@ -60,7 +60,7 @@ def to_web(hand: dict) -> dict:
                   else "A routine hand")
     live = {"live": True, "stack": hand["stack"], "opp": hand["opp"]} if hand.get("live") else {}
     return {
-        **live,
+        **live, **({"seat": hand["seat"]} if "seat" in hand else {}),
         "id": hand["id"], "lesson": lesson, "hero": list(hand["hero"]["hole"]), "villain": list(hand["villain"]["hole"]),
         "runout": list(hand["runout"]),
         "events": [{"s": e["street"], "a": e["actor"], "act": e["action"], "to": e["to"], "pot": e["pot_after"]}

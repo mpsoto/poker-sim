@@ -6,7 +6,8 @@ The charts are data, read by both engines. Scheduling and picking are the same r
 web/engine.js; a test runs both and compares them.
 
 A spot is a chart and a hand. On an "open" chart you are on the button with the blinds in (raise to 2.5, call or fold);
-on a "reraise" chart you raised to 2.5 and he made it 7.5 (call or fold). Values are big blinds against folding, and
+on a "reraise" chart you raised to 2.5 and he made it 7.5 (call or fold); on a
+"defend" chart you are in the big blind and he raised to 2.5 (raise to 7.5, call or fold). Values are big blinds against folding, and
 assume no more chips go in after the last action shown."""
 from __future__ import annotations
 
@@ -61,7 +62,8 @@ def build(n_boards: int = 20000) -> dict:
     for o in OPPONENTS:
         up, flat = pct <= o["reraise"], (pct <= o["plays"]) & (pct > o["reraise"])
         hits, rest = pct <= o["attack"], pct > o["attack"]
-        opened, facing = [], []
+        came, stays = pct <= o["open"], pct <= min(o["open"], o["plays_big"])
+        opened, facing, defended = [], [], []
         for h in HANDS:
             rows = names == h
             (p_up, e_up), (p_flat, e_flat) = against(rows, up), against(rows, flat)
@@ -69,9 +71,14 @@ def build(n_boards: int = 20000) -> dict:
             raise_ = ((1 - p_up - p_flat) * 1.5 + p_flat * (e_flat * 5 - 2) + p_up * max(-2, e_up * 15 - 7))
             call = p_rest * (e_rest * 2 - 0.5) + p_hit * max(-0.5, e_hit * 6 - 2.5)
             opened.append({"fold": 0, "call": round2(call), "raise": round2(raise_)})
+            (p_came, e_came), (p_stays, e_stays) = against(rows, came), against(rows, stays)
+            stay = p_stays / p_came                        # the rest of his raising hands fold to 7.5
+            defended.append({"fold": 0, "call": round2(e_came * 5 - 1.5),
+                             "raise": round2((1 - stay) * 3.5 + stay * (e_stays * 15 - 6.5))})
             facing.append({"fold": 0, "call": round2(e_up * 15 - 5)})
         charts += [{"id": o["id"] + "-open", "kind": "open", "opp": o["id"], "pot": 2, "ev": opened},
-                   {"id": o["id"] + "-reraise", "kind": "reraise", "opp": o["id"], "pot": 15, "ev": facing}]
+                   {"id": o["id"] + "-reraise", "kind": "reraise", "opp": o["id"], "pot": 15, "ev": facing},
+                   {"id": o["id"] + "-defend", "kind": "defend", "opp": o["id"], "pot": 5, "ev": defended}]
     # equity of every hand against every other, in 1/10000: row i holds hands 0..i, the rest follow by symmetry
     group = np.array([HANDS.index(n) for n in names])
     one = np.zeros((169, len(combos)), np.float64)
