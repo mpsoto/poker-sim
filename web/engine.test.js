@@ -44,10 +44,10 @@ test("hands are deterministic and well formed", () => {
 
 // ---- Hero plays live ----
 const heroActs = h => h.events.filter(e => e.a === "hero").map(e => e.act);
-function playOut(id, seed, pick, stack) {
+function playOut(id, seed, pick, stack, opp) {
   const choices = [];
   for (;;) {
-    const r = E.playHand(id, seed, { choices, stack });
+    const r = E.playHand(id, seed, { choices, stack, opp });
     if (!r.pending) return r;
     choices.push(pick(r.view.options.map(o => o.act), r));
   }
@@ -130,10 +130,10 @@ test("drill spots have one right answer by pot odds", () => {
 // The old rule let these reach the top level. A lesson set counts as passed, so only the grading stops them.
 const PASSIVE = { "never folds or bets": o => o.includes("call") ? "call" : "check",
   "folds to every bet": (o, r) => r.view.s === "preflop" && r.view.call === 0.5 ? "call" : o.includes("check") ? "check" : "fold" };
-for (const [name, pick] of Object.entries(PASSIVE)) test(`a player who ${name} does not level up`, () => {
+for (const [name, pick] of Object.entries(PASSIVE)) test(`a player who ${name} does not level up against a mix of opponents`, () => {
   let s = { ...E.newState(), drill: 6 };
   for (let i = 1; i <= 120; i++) {
-    const h = playOut(i, i * 7919, pick), out = E.settle({ ...s, chips: 1e6 }, h.result.hero_net, h.decisions.map(d => d.loss));
+    const h = playOut(i, i * 7919, pick, 100, E.OPPONENTS[i % 3].id), out = E.settle({ ...s, chips: 1e6 }, h.result.hero_net, h.decisions.map(d => d.loss));
     assert.ok(!out.leveled, `hand ${i}`); s = out.state;
   }
   assert.strictEqual(s.window.length, E.RULES.window);

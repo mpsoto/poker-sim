@@ -51,8 +51,9 @@ Levels gate both content and opponents:
   missed spots. The hindsight chart becomes the review screen after each session.
 - Shipped: the six levels with stakes, the rolling-window rule (100 decisions, 0.1 bb, plus a passed lesson
   set), every action priced, the level 1 drill (equity given exactly, call or fold), and the level 2 preflop range drill
-  with charts, three opponent types and spaced repetition. Not yet: lessons for levels 3 to 6, opponents at the table
-  matched to the level, preflop lessons from the big blind.
+  with charts, three opponent types and spaced repetition. The same three
+  opponents sit at the table (one at level 1, one at level 2, any of them from level 3) and grading follows the one you
+  face. Not yet: lessons for levels 3 to 6, opponents fitted to real hands, preflop lessons from the big blind.
 
 ## 4. Chips that replenish through lessons
 - Play-money only: one non-redeemable currency, never sold, never cashed out. This keeps it a training game
@@ -81,6 +82,6 @@ Levels gate both content and opponents:
 - Next: move quotes to `web/quotes.json`, show one between levels tied to the lesson topic.
 
 ## Next slice
-A villain at the table who plays like the level 2 drill's opponent types (sections 2 and 3). Alongside it, the two gaps live play exposed: the hero is always on the button, and
+The two gaps live play exposed: the hero is always on the button, and
 bet sizes are fixed, so a bet slider and alternating positions (section 5) come next for the table itself.
 The first build on a Mac (`docs/IOS.md`) can happen at any time and does not depend on either.

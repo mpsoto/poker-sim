@@ -10,9 +10,10 @@ from pathlib import Path
 import pytest
 
 from pokersim import bankroll as B
-from pokersim.engine import View, legal_actions, play_hand, size_for
-from pokersim.equity import Range
-from pokersim.pricing import ev_loss, price_actions, reason
+from pokersim.cards import full_deck
+from pokersim.engine import VillainBot, View, legal_actions, play_hand, size_for
+from pokersim.opponents import OPPONENTS, opponent_for
+from pokersim.pricing import ev_loss, price_actions, range_text, reason
 from pokersim.session import to_web
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,51 +63,87 @@ def test_following_the_math_replays_the_bot_hand():
         assert "you" not in to_web(bot)["decisions"][0] and "live" not in to_web(bot)
 
 
+CHECKED, BET, CALLED = (3, 0, 5, True, "check"), (3, 0, 5, True, "bet"), (0, 1.5, 4, True, "call")
 VIEWS = [
-    # street, hole, board, pot, to_call, my_bet, opp_bet, stack, can_raise, range
-    ("preflop", ["7c", "2d"], [], 1.5, 0.5, 0.5, 1, 99.5, True, (1.0, False)),
-    ("preflop", ["Ah", "Ks"], [], 10, 5, 2.5, 7.5, 97.5, True, (0.08, False)),
-    ("preflop", ["Jd", "9d"], [], 1.5, 0.5, 0.5, 1, 9.5, True, (1.0, False)),
-    ("preflop", ["Jd", "9d"], [], 1.5, 0.5, 0.5, 1, 4.5, True, (1.0, False)),
-    ("flop", ["Ah", "Kh"], ["Ks", "7d", "2c"], 5, 0, 0, 0, 97.5, True, (0.55, False)),
-    ("flop", ["9h", "8h"], ["7h", "6h", "2c"], 8.5, 3.5, 0, 3.5, 97.5, True, (0.55, True)),
-    ("turn", ["Qh", "Jd"], ["Ks", "7d", "2c", "2d"], 20, 8, 0, 8, 80, True, (0.55, True)),
-    ("river", ["Ah", "Ad"], ["Ks", "7d", "2c", "2d", "9s"], 20, 0, 0, 0, 80, True, (0.55, False)),
-    ("river", ["4h", "3d"], ["Ks", "7d", "2c", "2d", "9s"], 30, 10, 0, 10, 12, True, (0.55, True)),
+    # street, hole, board, pot, to_call, my_bet, opp_bet, stack, can_raise, n_bets, his actions so far
+    ("preflop", ["7c", "2d"], [], 1.5, 0.5, 0.5, 1, 99.5, True, 1, []),
+    ("preflop", ["Ah", "Ks"], [], 10, 5, 2.5, 7.5, 97.5, False, 3, [(0, 1.5, 4, True, "raise")]),
+    ("preflop", ["9d", "8d"], [], 4, 2, 1, 3, 99, True, 2, [(0, 0, 2, True, "raise")]),
+    ("preflop", ["Jd", "9d"], [], 1.5, 0.5, 0.5, 1, 4.5, True, 1, []),
+    ("flop", ["Ah", "Kh"], ["Ks", "7d", "2c"], 5, 0, 0, 0, 97.5, True, 0, [CALLED, CHECKED]),
+    ("flop", ["9h", "8h"], ["7h", "6h", "2c"], 8.5, 3.5, 0, 3.5, 97.5, True, 1, [CALLED, BET]),
+    ("turn", ["Qh", "Jd"], ["Ks", "7d", "2c", "2d"], 20, 8, 0, 8, 80, True, 1, [CALLED, CHECKED, (4, 0, 12, True, "bet")]),
+    ("river", ["Ah", "Ad"], ["Ks", "7d", "2c", "2d", "9s"], 20, 0, 0, 0, 80, True, 0, [CALLED, CHECKED, (5, 0, 20, True, "check")]),
+    ("river", ["4h", "3d"], ["Ks", "7d", "2c", "2d", "9s"], 30, 10, 0, 10, 12, True, 1, [CALLED, (5, 0, 20, True, "bet")]),
+    ("river", ["Kh", "Td"], ["Ks", "7d", "2c", "2d", "9s"], 30, 10, 0, 10, 60, True, 1, [CALLED, BET, (5, 0, 20, True, "bet")]),
 ]
 
 
-def price(row):
-    v = View(*row[:-1], Range(*row[-1]))
-    return price_actions(v, [(a, size_for(a, v)) for a in legal_actions(v)])
+def price(row, opp="table"):
+    *v, n_bets, hist = row
+    v = View(*v, None, n_bets)
+    return price_actions(v, [(a, size_for(a, v)) for a in legal_actions(v)], opp, hist)
 
 
 def test_pricing_rewards_betting_strength_and_folding_air():
-    p = [price(r) for r in VIEWS]
-    assert p[4]["best"] == "bet" and p[7]["best"] == "bet"             # strong hands: checking gives something up
-    assert ev_loss(p[7]["evs"], "check", 20) > 1
-    assert p[8]["best"] == "fold" and p[8]["evs"]["call"] < -5         # no pair on the river facing a bet
-    assert all(set(x["evs"]) >= {"fold"} or set(x["evs"]) == {"check", "bet"} for x in p)
+    assert price(VIEWS[4])["best"] == "bet" and price(VIEWS[7])["best"] == "bet"
+    assert ev_loss(price(VIEWS[7])["evs"], "check", 20) > 1
+    assert price(VIEWS[8])["best"] == "fold" and price(VIEWS[8])["evs"]["call"] < -5
+
+
+def test_pricing_follows_the_opponent():
+    call = {o["id"]: price(VIEWS[9], o["id"])["evs"]["call"] for o in OPPONENTS}
+    assert call["fighter"] > call["table"] > call["tight"]             # three bets mean less from a bluffer
+    folds = {o["id"]: price(VIEWS[0], o["id"])["fold_pct"] for o in OPPONENTS}
+    assert folds["tight"] > 0.5 > folds["table"] > folds["fighter"]
+
+
+def test_opponents_play_like_their_numbers():
+    rng, deck = random.Random(1), full_deck()
+    for o in OPPONENTS:
+        bot = VillainBot(rng, o["id"])
+        view = lambda street, board, pot, call, bet: View(street, rng.sample([c for c in deck if c not in board], 2), board, pot, call, 0, bet, 98, True)
+        share = lambda n, make, *acts: sum(bot.decide(make())[0] in acts for _ in range(n)) / n
+        opened, limped = lambda: view("preflop", [], 4, 1.5, 2.5), lambda: view("preflop", [], 2, 0, 1)
+        assert abs(share(3000, opened, "call", "raise") - o["plays"]) < 0.03
+        assert abs(share(3000, opened, "raise") - o["reraise"]) < 0.03
+        assert abs(share(3000, limped, "raise") - o["attack"]) < 0.03
+    river = ["Ks", "7d", "2c", "2d", "9s"]
+    bets = [sum(VillainBot(rng, o["id"]).decide(View("river", rng.sample([c for c in deck if c not in river], 2), river, 5, 0, 0, 0, 90, True))[0] == "bet"
+                for _ in range(400)) / 400 for o in OPPONENTS]
+    assert bets[1] < bets[0] < bets[2]                                 # tight, regular, fighter
+
+
+def test_who_sits_down():
+    assert {opponent_for(1, u) for u in (0, 0.5, 0.99)} == {"table"} and opponent_for(2, 0.9) == "tight"
+    assert [opponent_for(n, u) for n, u in ((3, 0), (4, 0.4), (6, 0.99))] == ["table", "tight", "fighter"]
 
 
 PRICE_JS = """
 const E = require("./web/engine.js");
-const rows = JSON.parse(require("fs").readFileSync(0, "utf8"));
-console.log(JSON.stringify(rows.map(([street, hole, board, pot, toCall, myBet, oppBet, stack, canRaise, [top, piece]]) => {
-  const p = E.priceActions({ street, hole, board, pot, toCall, myBet, oppBet, stack, canRaise, range: { top, piece } });
-  return { ...p, why: E.priceReason(p) };
-})));
+const rows = JSON.parse(require("fs").readFileSync(0, "utf8")), out = {};
+for (const o of E.OPPONENTS) out[o.id] = rows.map(([street, hole, board, pot, toCall, myBet, oppBet, stack, canRaise, nBets, hist]) => {
+  const p = E.priceActions({ street, hole, board, pot, toCall, myBet, oppBet, stack, canRaise, nBets }, o.id, hist);
+  return { ...p, why: E.priceReason(p), range: E.rangeText(o.id, hist) };
+});
+const seats = [1, 2, 3, 6].map(n => [0, 0.4, 0.99].map(u => E.opponentFor(n, u)));
+console.log(JSON.stringify({ opponents: E.OPPONENTS, out, seats }));
 """
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-def test_pricing_matches_the_javascript_engine():
+def test_opponents_and_pricing_match_the_javascript_engine():
     run = subprocess.run(["node", "-e", PRICE_JS], input=json.dumps(VIEWS), cwd=ROOT, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
-    for row, js in zip(VIEWS, json.loads(run.stdout)):
-        py = price(row)
-        assert js["best"] == py["best"] and js["why"] == reason(py) and js["eq"] == pytest.approx(py["equity"], abs=1e-9)
-        assert js["evs"] == pytest.approx(py["evs"], abs=1e-9), row
+    js = json.loads(run.stdout)
+    assert js["opponents"] == list(OPPONENTS)
+    assert js["seats"] == [[opponent_for(n, u) for u in (0, 0.4, 0.99)] for n in (1, 2, 3, 6)]
+    for o in OPPONENTS:
+        for row, x in zip(VIEWS, js["out"][o["id"]]):
+            py = price(row, o["id"])
+            assert x["best"] == py["best"] and x["why"] == reason(py) and x["range"] == range_text(o["id"], row[-1])
+            assert x["eq"] == pytest.approx(py["equity"], abs=1e-9)
+            assert x["evs"] == pytest.approx(py["evs"], abs=1e-9), (o["id"], row)
 
 
 def test_mistakes_priced_illegal_refused_short_stacks():

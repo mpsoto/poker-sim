@@ -58,7 +58,7 @@ def to_web(hand: dict) -> dict:
         folded = hand["result"]["folded"]
         lesson = (f"{'You' if folded == 'hero' else 'Villain'} folded {hand['events'][-1]['street']}" if folded
                   else "A routine hand")
-    live = {"live": True, "stack": hand["stack"]} if hand.get("live") else {}
+    live = {"live": True, "stack": hand["stack"], "opp": hand["opp"]} if hand.get("live") else {}
     return {
         **live,
         "id": hand["id"], "lesson": lesson, "hero": list(hand["hero"]["hole"]), "villain": list(hand["villain"]["hole"]),

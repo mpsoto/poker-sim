@@ -12,7 +12,8 @@ from dataclasses import dataclass
 
 from .cards import Deck, describe, evaluate, preflop_percentile
 from .equity import Range, equity_vs_range, exact_equity
-from .pricing import RERAISE, ev_loss, price_actions, reason, round2
+from .opponents import BY_ID
+from .pricing import ev_loss, price_actions, range_text, reason, round2
 
 SB, BB = 0.5, 1.0
 STACK = 100.0
@@ -32,6 +33,7 @@ class View:
     stack: float        # chips behind
     can_raise: bool
     villain_range: Range | None = None
+    n_bets: int = 1     # bets this street so far (the big blind counts as one)
 
 
 def r1(x: float) -> float:
@@ -89,30 +91,33 @@ class HeroBot:
 
 
 class VillainBot:
-    """A loose, slightly sticky regular: plays by rough equity vs a random hand."""
+    """Plays by rough equity vs a random hand, with one opponent's numbers (opponents.py)."""
 
-    def __init__(self, rng: random.Random):
-        self.rng = rng
+    def __init__(self, rng: random.Random, opp: str = "table"):
+        self.rng, self.o = rng, BY_ID[opp]
 
     def decide(self, v: View):
+        o = self.o
         if v.street == "preflop":
             pct = preflop_percentile(v.hole)
             if v.to_call == 0:
+                if v.can_raise and pct <= o["attack"]:
+                    return ("raise", min(r1(v.opp_bet * 3), v.my_bet + v.stack), None)
                 return ("check", v.my_bet, None)
-            if v.can_raise and pct <= 0.08:
+            if v.can_raise and pct <= o["reraise"]:
                 return ("raise", min(r1(v.opp_bet * 3), v.my_bet + v.stack), None)
-            if pct <= 0.55 or (v.to_call <= 1.5 and pct <= 0.7):
+            if pct <= o["plays_big"] or (v.to_call <= 1.5 and pct <= o["plays"]):
                 return ("call", v.opp_bet, None)
             return ("fold", 0, None)
 
         eq = mc_vs_hand_random(v.hole, self.rng, v.board, n=250) + self.rng.uniform(-0.06, 0.06)
         if v.to_call > 0:
             req = v.to_call / (v.pot + v.to_call)
-            if v.can_raise and eq > 0.82 and v.stack > v.to_call:
+            if v.can_raise and eq > o["raise"] and v.stack > v.to_call:
                 return ("raise", min(r1(v.opp_bet * 3), v.my_bet + v.stack), None)
-            return ("call", v.opp_bet, None) if eq + 0.05 >= req else ("fold", 0, None)
+            return ("call", v.opp_bet, None) if eq + o["lay"] >= req else ("fold", 0, None)
         bet = min(r1(max(BB, 0.66 * v.pot)), v.stack)
-        if eq > 0.62 or self.rng.random() < 0.10:
+        if eq > o["bet"] or self.rng.random() < o["bluff"]:
             return ("bet", bet, None)
         return ("check", v.my_bet, None)
 
@@ -155,19 +160,21 @@ def size_for(action: str, v: View) -> float:
     return min(r1(v.opp_bet * 3), v.my_bet + v.stack)
 
 
-def play_hand(hand_id: int, seed: int, choices: list | None = None, stack: float = STACK) -> dict:
+def play_hand(hand_id: int, seed: int, choices: list | None = None, stack: float = STACK,
+              opp: str = "table") -> dict:
     """Play one hand. With `choices` (the hero's actions so far, in order) the hero bot still works out the math at
     every hero decision, so the same seed deals the same hand, but the action taken is the hero's, priced
     by `pricing.price_actions`. When the choices run out the function returns dict(pending=True, view=...) with what
     the hero can see and no villain cards.
-    `stack` is both stacks in big blinds."""
+    `stack` is both stacks in big blinds; `opp` is the opponent's id."""
     live, n_hero = choices is not None, 0
     STACK = stack
     rng = random.Random(seed)
     deck = Deck(rng)
     hero_hole, vil_hole = deck.deal(2), deck.deal(2)
     runout = deck.deal(5)
-    hero, villain = HeroBot(rng), VillainBot(rng)
+    hero, villain = HeroBot(rng), VillainBot(rng, opp)
+    hist: list = []  # villain's actions, for pricing
     stacks = {"hero": STACK - SB, "villain": STACK - BB}
     pot_prev = 0.0  # chips from finished streets
     vrange = Range()
@@ -194,19 +201,19 @@ def play_hand(hand_id: int, seed: int, choices: list | None = None, stack: float
         turn = 0
         while True:
             me = order[turn % 2]
-            opp = order[(turn + 1) % 2]
+            other = order[(turn + 1) % 2]
             pot_now = pot_prev + bets["hero"] + bets["villain"]
             view = View(street, hero_hole if me == "hero" else vil_hole, list(board),
-                        pot_now, bets[opp] - bets[me], bets[me], bets[opp], stacks[me],
-                        n_bets < MAX_BETS_PER_STREET and stacks[opp] > 0,
-                        Range(vrange.top_pct, vrange.needs_piece) if me == "hero" else None)
+                        pot_now, bets[other] - bets[me], bets[me], bets[other], stacks[me],
+                        n_bets < MAX_BETS_PER_STREET and stacks[other] > 0,
+                        Range(vrange.top_pct, vrange.needs_piece) if me == "hero" else None, n_bets)
             bot = hero if me == "hero" else villain
             action, to, math = bot.decide(view)
             advice, mine = action, {}
             if me == "hero" and live:
                 legal = legal_actions(view)
                 if n_hero >= len(choices):
-                    return dict(pending=True, id=hand_id, seed=seed, stack=STACK, hero=dict(hole=hero_hole),
+                    return dict(pending=True, id=hand_id, seed=seed, stack=STACK, opp=opp, hero=dict(hole=hero_hole),
                                 board=list(board), events=events,
                                 decisions=[{k: x for k, x in d.items() if k != "true_equity"} for d in decisions],
                                 view=dict(street=street, pot=pot_now, to_call=view.to_call, stack=view.stack,
@@ -215,12 +222,17 @@ def play_hand(hand_id: int, seed: int, choices: list | None = None, stack: float
                 n_hero += 1
                 if action not in legal:
                     raise ValueError(f"{action} is not allowed here: {', '.join(legal)}")
-                p = price_actions(view, [(a, size_for(a, view)) for a in legal])
+                p = price_actions(view, [(a, size_for(a, view)) for a in legal], opp, hist)
                 evs, advice = p["evs"], p["best"]  # the graded numbers replace the bot's quick estimate
-                math.update(equity=p["equity"], ev_call=evs.get("call"), reason=reason(p))
+                math.update(equity=p["equity"], ev_call=None if street == "preflop" and view.opp_bet == BB and BY_ID[opp]["attack"]
+                            else evs.get("call"),  # no simple formula if he can raise after a call
+                            reason=reason(p),
+                            range_label=range_text(opp, hist))
                 mine = dict(chosen=action, ev_loss=ev_loss(evs, action, pot_now + view.to_call),
                             evs={a: round2(x) for a, x in evs.items()})
                 to = size_for(action, view)
+            if me == "villain":
+                hist.append((len(board), view.to_call, view.pot, view.can_raise and view.stack > view.to_call, action))
             to = min(to, bets[me] + stacks[me]) if action not in ("fold",) else 0
             ev = dict(street=street, actor=me, action=action, to=to, pot_before=pot_now,
                       board=list(board))
@@ -244,7 +256,7 @@ def play_hand(hand_id: int, seed: int, choices: list | None = None, stack: float
                 acted = {me}
                 if me == "villain":
                     if street == "preflop":
-                        vrange.top_pct = RERAISE
+                        vrange.top_pct = 0.067
                     else:
                         vrange.needs_piece = True
             else:
@@ -278,7 +290,7 @@ def play_hand(hand_id: int, seed: int, choices: list | None = None, stack: float
         hero_net = -hero_invested
 
     return dict(
-        **(dict(live=True) if live else {}),
+        **(dict(live=True, opp=opp) if live else {}),
         id=hand_id, seed=seed, blinds=[SB, BB], stack=STACK,
         hero=dict(hole=hero_hole, position="BTN/SB"),
         villain=dict(hole=vil_hole, position="BB"),
