@@ -79,14 +79,22 @@ The play-money bankroll (rules in `pokersim/bankroll.py`, the same in `web/engin
 | Next level | the last 100 decisions gave up 0.1 big blinds or less each on average, and a set of this level's lesson was passed (pot odds at level 1, preflop ranges from level 2) |
 | Stakes by level | 2, 4, 10, 20, 50, 100 chips a big blind |
 
-Every action is priced: folding, checking, calling, betting and raising each get an expected value against the
-opponent's modelled range (`pokersim/pricing.py`, the same in `web/engine.js`). The loss is the gap between your
-choice and the best one; a gap within 2% of the pot counts as nothing. The model knows this opponent's calling rule,
-so it includes how often he folds. It assumes he re-raises only your opening raise and that no chips go in on later streets, and its
-advice is tuned to him: against someone who folds or raises differently, the best action can change. The bot in Replay
-follows a simpler rule, so its choices are sometimes not the best-priced ones.
-The level rule was set by simulation so that never folding or betting, folding to every bet, always raising and random play
-do not pass, while the best-priced play does.
+Every action is priced: folding, checking, calling, betting and raising each get an expected value against this
+opponent (`pokersim/pricing.py`, the same in `web/engine.js`). The loss is the gap between your choice and the best one; a
+gap within 2% of the pot counts as nothing. Every hand he could hold is weighted by how likely he was to act as he has with
+it, and a bet or raise counts his chances of folding, calling and raising back. No chips are assumed to go in on later
+streets. The level rule was set by simulation so that never folding or betting, folding to every bet, always raising and
+random play do not pass, while the best-priced play does. The bot in Replay follows a simpler rule, so its choices are
+sometimes not the best-priced ones.
+
+Three opponents (`pokersim/opponents.py`). The advice is tuned to the one you face, so it differs between them:
+
+| Opponent | Seen at | Plays against a raise | Re-raises | Raises when you just call | Bluffs a street |
+|---|---|---|---|---|---|
+| A loose regular | level 1, and 3 up | 67% | 7% | never | 10% |
+| A tight player | level 2, and 3 up | 41% | 4% | 18% | 3% |
+| A fighter | level 3 up | 77% | 25% | 64% | 35% |
+
 Chips are one currency that is never sold and never paid out. Progress is kept in the browser's storage on the
 device; there are no accounts.
 
@@ -107,6 +115,7 @@ node --test web/engine.test.js    # JavaScript engine: the same checks for live 
   Each street also records hero's *true* equity vs villain's real cards.
   With a list of the hero's choices, `play_hand` plays those instead of the bot's, pauses when they run out, and
   prices each choice.
+- `pokersim/opponents.py`: the three opponents and how each decides
 - `pokersim/pricing.py`: the expected value of every legal action, which grades live play
 - `pokersim/preflop.py`: the preflop charts (`python -m pokersim.preflop` rebuilds `web/preflop.json`) and the review
   schedule
@@ -121,6 +130,6 @@ node --test web/engine.test.js    # JavaScript engine: the same checks for live 
 ## Known simplifications
 
 Heads-up only, hero always on the button, fixed bet sizes (2/3 pot, 3x raises), a crude range model, and a
-rule-based advisor and opponent rather than a solver. The table opponent is the same at every
-level, and levels 3 to 6 have no lesson of their own yet. The preflop charts assume no more chips go in later in the
+rule-based advisor and opponent rather than a solver. The opponents' numbers are made
+up, not fitted to real hands, and levels 3 to 6 have no lesson of their own yet. The preflop charts assume no more chips go in later in the
 hand, which flatters weak hands a little. These are the next things to improve.

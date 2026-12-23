@@ -118,7 +118,8 @@ with t_how:
 - **Equity** (`pokersim/equity.py`): exact equity against a known hand, and Monte Carlo equity against a modelled
   range: the top X% of starting hands before the flop, "connected to the board" after he shows aggression.
 - **The hand** (`pokersim/engine.py`): the hero (button) plays strictly by pot odds and equity against that range
-  and logs its math. The villain (big blind) is a loose regular. Every street also records the hero's *true* equity
+  and logs its math. The villain (big blind) is a loose regular; when you play, a
+  tight player and a fighter join from levels 2 and 3 (`pokersim/opponents.py`). Every street also records the hero's *true* equity
   against the villain's real cards.
 - **Lessons** (`pokersim/lessons.py`): hands are scored for close calls (equity near the price) and for gaps
   between the estimate and the truth; the top ones are replayed.

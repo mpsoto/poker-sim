@@ -9,7 +9,6 @@ import pytest
 from pokersim import bankroll as B
 from pokersim import preflop as P
 from pokersim.engine import View, legal_actions, size_for
-from pokersim.equity import Range
 from pokersim.pricing import _mulberry, ev_loss, price_actions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,13 +27,15 @@ def test_charts_cover_every_hand_and_say_sensible_things():
     assert P.build(3)["hands"] == T["hands"]                           # the builder still runs
 
 
-def test_table_player_charts_agree_with_live_grading():
-    for hand in ("AA", "A5s", "KJo", "K8s", "QJs", "76s", "54s", "T7o", "83o", "72o", "32o"):
-        hole = [hand[0] + "s", hand[1] + ("s" if hand[2:] == "s" else "h")]
-        for chart, v in (("table-open", View("preflop", hole, [], 1.5, 0.5, 0.5, 1, 99.5, True, Range())),
-                         ("table-reraise", View("preflop", hole, [], 10, 5, 2.5, 7.5, 97.5, False, Range(0.08)))):
-            p = price_actions(v, [(a, size_for(a, v)) for a in legal_actions(v)])
-            assert ev_loss(p["evs"], P.best(CHART[chart][hand]), v.pot + v.to_call) <= 0.05, (chart, hand)
+def test_charts_agree_with_live_grading():
+    for o in P.OPPONENTS:
+        for hand in T["hands"]:
+            hole = [hand[0] + "s", hand[1] + ("s" if hand[2:] == "s" else "h")]
+            for chart, v, hist in (("open", View("preflop", hole, [], 1.5, 0.5, 0.5, 1, 99.5, True), ()),
+                                   ("reraise", View("preflop", hole, [], 10, 5, 2.5, 7.5, 97.5, False, None, 3), ((0, 1.5, 4, True, "raise"),))):
+                p = price_actions(v, [(a, size_for(a, v)) for a in legal_actions(v)], o["id"], hist)
+                ev = CHART[f"{o['id']}-{chart}"][hand]
+                assert ev_loss(p["evs"], P.best(ev), v.pot + v.to_call) <= 0.05, (o["id"], chart, hand)
 
 
 def test_deck_has_one_right_answer_and_real_choices():

@@ -59,7 +59,7 @@ body.notable .panel{border:0;padding:0;min-height:0}
 <header>
   <div class="top"><h1>Poker Sim</h1><div class="bank" id="bank" aria-label="Level and play-money bankroll"></div></div>
   <nav class="modes" id="modes" aria-label="Mode"><button data-m="play">Play</button><button data-m="replay">Replay</button><button data-m="drill">Lessons</button></nav>
-  <p class="sub only-play" style="font-size:14px;margin-bottom:4px">You are on the button against a rule-based opponent. Choose first, then see the math for that spot. Play money only: chips are never sold and never paid out.</p>
+  <p class="sub only-play" style="font-size:14px;margin-bottom:4px">You are on the button. Each opponent plays his own way, and the math you see is worked out against him. Choose first, then see the math for that spot. Play money only: chips are never sold and never paid out.</p>
   <div class="only-replay">
   <p class="sub">Step through a simulated hand. At each of your decisions, make your call first, then see the math: equity against his range, the price the pot offers, and what was really true.</p>
   <div class="hands" id="hands" role="group" aria-label="Choose a hand"></div>
@@ -148,6 +148,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">"
 const pct = x => Math.round(x*100) + "%";
 const PE = PokerEngine, cap = w => w[0].toUpperCase() + w.slice(1), num = x => String(+(+x).toFixed(2));
 let H, steps, k = 0, timer = null, answered = {};
+PokerEngine.usePreflop(RANGES);
 const DECK = PokerEngine.preflopDeck(RANGES);
 let mode = "__MODE__", S, awaiting = false, liveTimer = null, lastLive = null, lastSettle = null, drill = null, replayIdx = 0;
 function loadState(){ try { const s = PE.migrate(JSON.parse(localStorage.getItem("pokerSimLive"))); if (s) return s; } catch(e){} return PE.newState(); }
@@ -196,7 +197,7 @@ function cardSVG(c, x, y, up, cls){
 function drawTable(st){
   const cx = 210, out = [];
   out.push(`<ellipse cx="${cx}" cy="166" rx="200" ry="134" fill="var(--felt)" stroke="var(--teal)" stroke-width="2.5"/>`);
-  out.push(`<text x="${cx}" y="18" text-anchor="middle" font-size="14" fill="var(--red)">Villain (big blind)${H.stack ? " \u00b7 " + num(H.stack - st.inv.villain) + " bb behind" : ""}</text>`);
+  out.push(`<text x="${cx}" y="18" text-anchor="middle" font-size="14" fill="var(--red)">${H.opp ? esc(PE.opponent(H.opp).name) : "Villain"} (big blind)${H.stack ? " \u00b7 " + num(H.stack - st.inv.villain) + " bb behind" : ""}</text>`);
   H.villain.forEach((c,i) => out.push(cardSVG(c, cx-40+i*42, 32, st.reveal, st.reveal && k===steps.length-1 ? "newcard":"")));
   out.push(`<text x="${cx}" y="108" text-anchor="middle" font-size="15" fill="var(--red)">${esc(st.act.villain)}</text>`);
   const fresh = {flop:[0,1,2], turn:[3], river:[4]}[st.fresh] || [];
@@ -248,7 +249,8 @@ function drawPanel(){
         const sgn = d.evc >= 0 ? "+" : "-";
         html += `<div class="math ${d.evc>=0?"ev-pos":"ev-neg"}">${tex(`EV(\\text{call})=e\\,(P+c)-c=${d.eq.toFixed(2)}\\cdot ${+(d.pot+d.call).toFixed(1)}-${d.call}=${sgn}${Math.abs(d.evc).toFixed(1)}`)}</div>`;
       }
-    } else html += `<p class="fb">With no bet to face, compare your equity with about 50%: above it, betting tends to win money from his calling range.</p>`;
+      else if (d.evs) html += `<p class="fb">Equity alone does not settle this one: he can still raise after you call. The values below count that.</p>`;
+    } else html += `<p class="fb">With no bet to face, compare your equity with about 50%: above it, betting tends to win money from his calling range; below it, a bet pays only if he folds often enough.</p>`;
     const word = {raise:"Raise",bet:"Bet",call:"Call",check:"Check",fold:"Fold"}[d.act];
     let fb = "";
     if (ans && ans !== "skip"){
@@ -283,9 +285,9 @@ function drawPanel(){
 
 // ---- Hero plays live ----
 function liveAdvance(){
-  const L = S.live, r = PE.playHand(L.id, L.seed, {choices:L.choices, stack:L.stack});
+  const L = S.live, r = PE.playHand(L.id, L.seed, {choices:L.choices, stack:L.stack, opp:L.opp});
   if (r.pending){
-    H = {id:r.id, live:true, stack:r.stack, hero:r.hero, villain:["",""], runout:r.board, events:r.events, decisions:r.decisions, truth:[], result:null, lesson:""};
+    H = {id:r.id, live:true, stack:r.stack, opp:r.opp, hero:r.hero, villain:["",""], runout:r.board, events:r.events, decisions:r.decisions, truth:[], result:null, lesson:""};
     steps = buildSteps(H); steps[steps.length-1] = {t:"ask", view:r.view};
     return;
   }
@@ -298,7 +300,7 @@ function newLive(){
   stop(); lastSettle = null; awaiting = false;
   const stack = PE.handStack(S);
   if (!stack){ H = lastLive = null; render(); return; }
-  S = {...S, live:{id:S.hands+1, seed:(Math.random()*4294967296)>>>0, stack, choices:[]}};
+  S = {...S, live:{id:S.hands+1, seed:(Math.random()*4294967296)>>>0, stack, opp:PE.opponentFor(S.level, Math.random()), choices:[]}};
   liveAdvance(); k = steps.length-1; saveState(); render();
 }
 function choose(act){ S.live.choices.push(act); const was = k; liveAdvance(); k = was; awaiting = true; saveState(); render(); }
@@ -310,7 +312,8 @@ function cont(){
 function drawAsk(p, v){
   const L = PE.levelOf(S), label = o => ({fold:"Fold", check:"Check", call:"Call " + num(v.call), bet:"Bet " + num(o.to), raise:"Raise to " + num(o.to)}[o.act]);
   const facing = v.call > 0 ? `<strong>${num(v.call)} bb</strong> to call into a <strong>${num(v.pot)} bb</strong> pot.` : `No bet to face. The pot is <strong>${num(v.pot)} bb</strong>.`;
-  p.innerHTML = `<h2>Your move &middot; ${cap(v.s)}</h2><p>${facing} What do you do?</p><div class="quiz">${v.options.map(o => `<button data-o="${o.act}">${label(o)}</button>`).join("")}</div><p class="fb">Hand #${H.id} &middot; level ${L.n}, ${esc(L.name)} &middot; 1 bb = ${L.bb} chips</p>`;
+  const O = PE.opponent(H.opp);
+  p.innerHTML = `<h2>Your move &middot; ${cap(v.s)}</h2><p class="range">${esc(O.name)}: ${esc(O.about)}.</p><p>${facing} What do you do?</p><div class="quiz">${v.options.map(o => `<button data-o="${o.act}">${label(o)}</button>`).join("")}</div><p class="fb">Hand #${H.id} &middot; level ${L.n}, ${esc(L.name)} &middot; 1 bb = ${L.bb} chips</p>`;
   p.querySelectorAll(".quiz button").forEach(b => b.onclick = () => choose(b.dataset.o));
 }
 function progressLine(){
@@ -323,7 +326,7 @@ function liveSummary(){
   if (mode !== "play" || H !== lastLive || !lastSettle) return "";
   const t = lastSettle, L = PE.levelOf(S), lost = t.losses.reduce((a,b) => a+b, 0);
   let html = `<p>Bankroll ${t.won >= 0 ? "+" : ""}${num(t.won)} chips, now <strong>${num(S.chips)} chips</strong>. ${t.losses.length ? `Expected value given up: ${num(lost)} bb over ${t.losses.length} graded decision${t.losses.length > 1 ? "s" : ""}.` : "No graded decision in this hand."}</p>`;
-  if (t.leveled) html += `<p class="take">Level ${L.n}: ${esc(L.name)}. A big blind is now ${L.bb} chips.</p>`;
+  if (t.leveled) html += `<p class="take">Level ${L.n}: ${esc(L.name)}. A big blind is now ${L.bb} chips. ${L.n < 3 ? `Your opponent is now ${esc(PE.opponent(PE.opponentFor(L.n, 0)).name.toLowerCase())}: ${esc(PE.opponent(PE.opponentFor(L.n, 0)).about)}.` : "You now face any of the three opponents, a new one each hand."}</p>`;
   html += `<p class="fb">${progressLine()}</p>`;
   return html + (PE.handStack(S) ? `<div class="quiz"><button id="nexthand">Deal the next hand</button></div>`
     : `<p>That leaves under ${PE.RULES.minStack} big blinds, too few to sit down. Pass a lesson set to refill to ${PE.floorOf(S)} chips.</p><div class="quiz"><button id="tolessons">Go to lessons</button></div>`);

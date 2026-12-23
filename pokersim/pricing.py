@@ -1,24 +1,26 @@
 """The expected value of every legal action. The same algorithm as `priceActions` in web/engine.js; a test compares
 the two number for number.
 
-A pure function of what the hero can see. It enumerates every hand in villain's range over the possible boards (all
-of them on the turn and river, a fixed sample of RUNOUTS on the flop and four times that before it), and assumes
-villain folds by this bot's own calling rule, re-raises only an opening raise (with the best RERAISE of hands), and that no more chips go in on later
-streets."""
+A function of what the hero can see: his cards, the board, who the opponent is and what he has done in this hand. Every
+hand the opponent could hold is weighted by how likely he was to act that way with it (opponents.py). Boards still to come
+are all enumerated on the turn and sampled on the flop (RUNOUTS of them); before the flop the equity of each hand against
+each other hand is read from web/preflop.json. A bet or raise is priced against his chances of folding, calling and raising back; after a raise back the hero calls or folds. No chips are
+assumed to go in on later streets."""
 from __future__ import annotations
 
+import json
 import math
 from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 
 from .cards import RANKS, SUITS, preflop_percentile
-from .equity import Range
+from .opponents import BY_ID, odds
 
 RUNOUTS = 300
-RERAISE = 0.08            # villain re-raises an opening raise with this share of hands
 CLOSE = 0.02              # a gap within 2% of the pot counts as a tie
-LAY, NOISE = 0.05, 0.06   # villain calls when equity against a random hand, +/- NOISE, plus LAY beats the price
+FLOOR = 0.001             # an action his rule makes impossible is still given this chance
 
 
 def _tables():
@@ -91,7 +93,7 @@ def _boards(rest: list, board: list, seed: int) -> list:
     if need == 1:
         return [board + [c] for c in rest]
     r, out = _mulberry(seed), []
-    for _ in range((4 if need == 5 else 1) * RUNOUTS):
+    for _ in range(RUNOUTS):
         a = list(rest)
         for i in range(need):
             j = i + int(r() * (len(a) - i))
@@ -100,21 +102,35 @@ def _boards(rest: list, board: list, seed: int) -> list:
     return out
 
 
-@lru_cache(maxsize=256)
-def _price(street, hole, board, pot, to_call, my_bet, opp_bet, stack, sizes, top_pct, needs_piece) -> dict:
-    rng_model, me, on = Range(top_pct, needs_piece), [card_id(c) for c in hole], [card_id(c) for c in board]
+@lru_cache(maxsize=1)
+def _equities():
+    rows = json.loads((Path(__file__).resolve().parents[1] / "web" / "preflop.json").read_text())["eq"]
+    low = np.array([r + [0] * (169 - len(r)) for r in rows]) / 10000
+    return np.where(np.tri(169, dtype=bool), low, 1 - low.T)
+
+
+def _hand_index(a: int, b: int) -> int:
+    """Where two cards sit in the 13 x 13 grid, aces first: suited above the diagonal, offsuit below."""
+    hi, lo = 12 - max(a >> 2, b >> 2), 12 - min(a >> 2, b >> 2)
+    return hi * 13 + lo if a & 3 == b & 3 else lo * 13 + hi
+
+
+@lru_cache(maxsize=40)
+def _table(hole: tuple, board: tuple):
+    """For every hand the villain could hold: its two cards, preflop percentile, the hero's equity against it, and its own
+    equity against a random hand."""
+    me, on = [card_id(c) for c in hole], [card_id(c) for c in board]
     seed = 17
     for c in me + on:
         seed = (seed * 31 + c) & 0xFFFFFFFF
     rest = [c for c in range(52) if c not in me and c not in on]
-    pairs = [(x, y) for i, x in enumerate(rest) for y in rest[i + 1:]]
     name = [RANKS[c // 4] + SUITS[c % 4] for c in range(52)]
-    hands = [[name[x], name[y]] for x, y in pairs]
-    pct = np.array([preflop_percentile(h) for h in hands])
-    keep = np.array([rng_model.contains(h, list(board)) for h in hands])
-    if not keep.any():
-        keep[:] = True
+    pairs = [(x, y) for i, x in enumerate(rest) for y in rest[i + 1:]]
+    pct = np.array([preflop_percentile([name[x], name[y]]) for x, y in pairs])
     a, b = np.array(pairs).T
+    if not board:
+        mine, table = _hand_index(me[0], me[1]), _equities()
+        return a * 52 + b, pct, table[mine, [_hand_index(x, y) for x, y in pairs]], np.zeros(len(a))
     win, strength, seen = np.zeros(len(a)), np.zeros(len(a)), np.zeros(len(a))
     for full in _boards(rest, on, seed):
         live = ~(np.isin(a, full) | np.isin(b, full))
@@ -123,44 +139,77 @@ def _price(street, hole, board, pot, to_call, my_bet, opp_bet, stack, sizes, top
         seen[live] += 1
         win[live] += np.where(mine > his, 1.0, np.where(mine == his, 0.5, 0.0))
         strength[live] += (np.searchsorted(order, his, "left") + np.searchsorted(order, his, "right")) / 2 / len(his)
-    keep &= seen > 0
-    won, s, pct = win[keep] / seen[keep], strength[keep] / seen[keep], pct[keep]
-    eq, evs, fold_pct = float(won.mean()), {}, None
+    return a * 52 + b, pct, win / seen, strength / seen
+
+
+@lru_cache(maxsize=256)
+def _price(preflop, hole, board, pot, to_call, my_bet, opp_bet, stack, n_bets, sizes, opp, hist) -> dict:
+    o = BY_ID[opp]
+    ids, pct, eqs, s = _table(hole, board)
+    w = np.ones(len(ids))
+    for n, faced, was, could_raise, action in hist:       # what he has done so far says what he is likely to hold
+        then, past = None, s
+        if n:
+            then, _, _, past = _table(hole, board[:n])
+            past = past[np.searchsorted(then, ids)]
+        chance = odds(o, n == 0, faced, was, could_raise, pct, past)[dict(fold=0, call=1, check=1, bet=2, **{"raise": 2})[action]]
+        w = w * (np.maximum(chance, FLOOR) if n else chance)
+    if not w.sum():
+        w = np.ones(len(ids))
+    w = w / w.sum()
+    top = my_bet + stack
+    eq, evs, fold_pct = float((w * eqs).sum()), {}, None
+
+    def respond(put, to, his):
+        """Chances that he folds, calls and raises back, the equity against the last two, and the value after a raise back."""
+        f, c, u = odds(o, preflop, his, pot + put, n_bets + (his > 0) < 3 and to < top, pct, s)
+        p_c, p_u = float((w * c).sum()), float((w * u).sum())
+        e_c = float((w * c * eqs).sum()) / p_c if p_c else 0.0
+        e_u = float((w * u * eqs).sum()) / p_u if p_u else 0.0
+        t3 = min(round(to * 3 * 2) / 2, top)
+        back = max(-put, e_u * (pot - my_bet - opp_bet + 2 * t3) - (t3 - my_bet))
+        return float((w * f).sum()), p_c, e_c, p_u, back
+
     for action, to in sizes:
         if action == "fold":
             evs[action] = 0.0
         elif action == "check":
             evs[action] = eq * pot
-        elif action == "call":
+        elif action == "call" and not (preflop and opp_bet == 1):
             evs[action] = eq * (pot + to_call) - to_call
-        else:  # a bet or a raise: he folds some hands, the rest see it through
+        else:  # a bet, a raise, or just calling the big blind: he still gets to act
             put, his = to - my_bet, to - opp_bet
-            need = his / (pot + put + his)
-            if street == "preflop":
-                go = ((pct <= 0.55) | ((his <= 1.5) & (pct <= 0.7))).astype(float)
-            else:
-                go = np.clip((s + LAY + NOISE - need) / (2 * NOISE), 0, 1)
-            # after an opening raise his best hands re-raise to three times it; the hero then calls or folds
-            top = my_bet + stack
-            up = (pct <= RERAISE) & (street == "preflop" and opp_bet == 1 and to < top)
-            go = np.where(up, 0, go)
-            share, p_up = float(go.mean()), float(up.mean())
-            fold_pct = 1 - share - p_up
-            evs[action] = fold_pct * pot
-            if share:
-                evs[action] += share * (float((go * won).sum() / go.sum()) * (pot + put + his) - put)
-            if p_up:
-                t3 = min(round(to * 3 * 2) / 2, top)
-                evs[action] += p_up * max(-put, float(won[up].mean()) * 2 * t3 - (t3 - my_bet))
+            p_f, p_c, e_c, p_u, back = respond(put, to, his)
+            if his > 0:
+                fold_pct = p_f
+            evs[action] = p_f * pot + p_c * (e_c * (pot + put + his) - put) + p_u * back
     return dict(equity=eq, evs=evs, fold_pct=fold_pct, best=max(evs, key=evs.get))
 
 
-def price_actions(v, sizes: list) -> dict:
+def price_actions(v, sizes: list, opp: str = "table", hist: tuple = ()) -> dict:
     """equity, evs (big blinds, by action), fold_pct (how often he folds to the bet or raise) and best, for a View and
-    its legal (action, size) pairs."""
-    r = v.villain_range
-    return _price(v.street, tuple(v.hole), tuple(v.board), v.pot, v.to_call, v.my_bet, v.opp_bet, v.stack, tuple(sizes),
-                  r.top_pct, r.needs_piece)
+    its legal (action, size) pairs. hist: his actions so far, as (board cards out, what he faced, the pot, whether he could
+    raise, action)."""
+    return _price(v.street == "preflop", tuple(v.hole), tuple(v.board), v.pot, v.to_call, v.my_bet, v.opp_bet, v.stack,
+                  v.n_bets, tuple(sizes), opp, tuple(hist))
+
+
+def range_text(opp: str, hist: tuple = ()) -> str:
+    """His likely hands in words."""
+    o, pre, after = BY_ID[opp], "any two cards", []
+    p = lambda x: f"{math.floor(x * 100 + 0.5)}%"
+    for n, faced, _, could_raise, action in hist:
+        if n:
+            done = dict(check="checked", call="called on", bet="bet", **{"raise": "raised"})[action]
+            after.append(f"{done} the {({3: 'flop', 4: 'turn', 5: 'river'})[n]}")
+        elif action == "raise":
+            pre = f"his best {p(o['reraise'] if faced else o['attack'])} of hands"
+        elif action == "call":
+            pre = f"his best {p(o['plays'] if faced <= 1.5 else o['plays_big'])} of hands"
+            pre += f", without the top {p(o['reraise'])} he re-raises" if could_raise else ""
+        elif o["attack"]:
+            pre = f"hands outside his best {p(o['attack'])}"
+    return pre + ("; he " + ", ".join(after) if after else "")
 
 
 VERB = dict(fold="Folding", check="Checking", call="Calling", bet="Betting", **{"raise": "Raising"})

@@ -1,6 +1,6 @@
 """Preflop range lessons: charts for all 169 starting hands, and the spaced repetition that schedules them.
 
-    python -m pokersim.preflop      # rebuild web/preflop.json (about a minute)
+    python -m pokersim.preflop      # rebuild web/preflop.json (about four minutes)
 
 The charts are data, read by both engines. Scheduling and picking are the same rules as the block of that name in
 web/engine.js; a test runs both and compares them.
@@ -18,16 +18,10 @@ from pathlib import Path
 import numpy as np
 
 from .cards import RANKS, SUITS, preflop_percentile
+from .opponents import OPPONENTS
 from .pricing import card_id, ev_loss, round2, score
 
 PATH = Path(__file__).resolve().parents[1] / "web" / "preflop.json"
-# plays: share of hands he continues with against a raise; reraise: the best part of those, which he re-raises;
-# attack: share of hands he raises to 3 with after you just call.
-OPPONENTS = (
-    {"id": "table", "name": "The player at your table", "plays": 0.70, "reraise": 0.08, "attack": 0.0},
-    {"id": "tight", "name": "A tight player", "plays": 0.40, "reraise": 0.05, "attack": 0.15},
-    {"id": "fighter", "name": "A fighter", "plays": 0.75, "reraise": 0.25, "attack": 0.65},
-)
 HANDS = [RANKS[12 - min(i, j)] + RANKS[12 - max(i, j)] + ("" if i == j else "s" if i < j else "o")
          for i in range(13) for j in range(13)]  # the usual 13 x 13 grid: suited above the diagonal, offsuit below
 
@@ -37,7 +31,7 @@ def hand_name(a: str, b: str) -> str:
     return hi[0] + lo[0] + ("" if hi[0] == lo[0] else "s" if hi[1] == lo[1] else "o")
 
 
-def equity_matrix(n_boards: int = 6000, seed: int = 1):
+def equity_matrix(n_boards: int = 20000, seed: int = 1):
     """Combos, wins[i, j] and deals[i, j] over random boards."""
     combos = list(combinations([r + s for r in RANKS for s in SUITS], 2))
     ids = np.array([[card_id(a), card_id(b)] for a, b in combos])
@@ -54,7 +48,7 @@ def equity_matrix(n_boards: int = 6000, seed: int = 1):
     return combos, np.where(apart, wins, 0), np.where(apart, deals, 0), apart
 
 
-def build(n_boards: int = 6000) -> dict:
+def build(n_boards: int = 20000) -> dict:
     combos, wins, deals, apart = equity_matrix(n_boards)
     names, pct = np.array([hand_name(*c) for c in combos]), np.array([preflop_percentile(list(c)) for c in combos])
     charts = []
@@ -78,7 +72,14 @@ def build(n_boards: int = 6000) -> dict:
             facing.append({"fold": 0, "call": round2(e_up * 15 - 5)})
         charts += [{"id": o["id"] + "-open", "kind": "open", "opp": o["id"], "pot": 2, "ev": opened},
                    {"id": o["id"] + "-reraise", "kind": "reraise", "opp": o["id"], "pot": 15, "ev": facing}]
-    return {"hands": HANDS, "opponents": list(OPPONENTS), "charts": charts}
+    # equity of every hand against every other, in 1/10000: row i holds hands 0..i, the rest follow by symmetry
+    group = np.array([HANDS.index(n) for n in names])
+    one = np.zeros((169, len(combos)), np.float64)
+    one[group, np.arange(len(combos))] = 1
+    met = one @ deals @ one.T
+    eq = np.where(met > 0, one @ wins @ one.T / np.maximum(met, 1), 0.5)
+    table = [[int(eq[i, j] * 10000 + 0.5) for j in range(i + 1)] for i in range(169)]
+    return {"eq": table, "hands": HANDS, "opponents": list(OPPONENTS), "charts": charts}
 
 
 

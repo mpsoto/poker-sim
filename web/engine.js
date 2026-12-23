@@ -144,22 +144,22 @@
     return ["check", v.myBet, { ...m, why: `${P(eq)} is a medium hand: check and keep the pot small.` }];
   }
 
-  function villainDecide(v, r) {
+  function villainDecide(v, r, o) {
     if (v.street === "preflop") {
       const p = pct(v.hole);
-      if (v.toCall === 0) return ["check", v.myBet];
-      if (v.canRaise && p <= 0.08) return ["raise", Math.min(half(v.oppBet * 3), v.myBet + v.stack)];
-      if (p <= 0.55 || (v.toCall <= 1.5 && p <= 0.7)) return ["call", v.oppBet];
+      if (v.toCall === 0 && !(v.canRaise && p <= o.attack)) return ["check", v.myBet];
+      if (v.toCall === 0 || (v.canRaise && p <= o.reraise)) return ["raise", Math.min(half(v.oppBet * 3), v.myBet + v.stack)];
+      if (p <= o.plays_big || (v.toCall <= 1.5 && p <= o.plays)) return ["call", v.oppBet];
       return ["fold", 0];
     }
     const eq = vsRandom(v.hole, r, v.board, 250) + (r() * 0.12 - 0.06);
     if (v.toCall > 0) {
       const req = v.toCall / (v.pot + v.toCall);
-      if (v.canRaise && eq > 0.82 && v.stack > v.toCall) return ["raise", Math.min(half(v.oppBet * 3), v.myBet + v.stack)];
-      return eq + 0.05 >= req ? ["call", v.oppBet] : ["fold", 0];
+      if (v.canRaise && eq > o.raise && v.stack > v.toCall) return ["raise", Math.min(half(v.oppBet * 3), v.myBet + v.stack)];
+      return eq + o.lay >= req ? ["call", v.oppBet] : ["fold", 0];
     }
     const bet = Math.min(half(Math.max(BB, 0.66 * v.pot)), v.stack);
-    return (eq > 0.62 || r() < 0.1) ? ["bet", bet] : ["check", v.myBet];
+    return (eq > o.bet || r() < o.bluff) ? ["bet", bet] : ["check", v.myBet];
   }
 
   // What the hero may do, and the fixed size each action is played for (the same sizes the bots use).
@@ -173,11 +173,33 @@
     return Math.min(half(v.oppBet * 3), v.myBet + v.stack);
   }
   const round2 = x => Math.floor(x * 100 + 0.5) / 100;
+  // ---- Opponents (pokersim/opponents.py has the same numbers, and says what each one means) ----
+  const OPPONENTS = [
+    { id: "table", name: "A loose regular", about: "calls a lot, rarely raises", plays: 0.672, plays_big: 0.52, reraise: 0.067, attack: 0, bet: 0.62, bluff: 0.10, raise: 0.82, lay: 0.05 },
+    { id: "tight", name: "A tight player", about: "folds a lot; believe his raises", plays: 0.41, plays_big: 0.18, reraise: 0.044, attack: 0.18, bet: 0.70, bluff: 0.03, raise: 0.88, lay: -0.08 },
+    { id: "fighter", name: "A fighter", about: "raises and bluffs a lot", plays: 0.77, plays_big: 0.64, reraise: 0.25495, attack: 0.64, bet: 0.58, bluff: 0.35, raise: 0.75, lay: 0.05 }];
+  const opponent = id => OPPONENTS.find(o => o.id === (id || "table"));
+  // Who sits down at a level: the regular, then the tight player, then any of the three (u is uniform on [0, 1)).
+  const opponentFor = (level, u) => OPPONENTS[level < 3 ? level - 1 : Math.floor(u * 3)].id;
+  const NOISE = 0.06, above = (s, line) => Math.min(1, Math.max(0, (s + NOISE - line) / (2 * NOISE)));
+  // [fold, call or check, bet or raise] chances for a hand with preflop percentile p and equity s against a random hand.
+  function odds(o, pre, toCall, pot, canRaise, p, s) {
+    let up, go;
+    if (pre) {
+      up = canRaise && p <= (toCall > 0 ? o.reraise : o.attack) ? 1 : 0;
+      go = up || p <= o.plays_big || (toCall <= 1.5 && p <= o.plays) || toCall === 0 ? 1 : 0;
+    } else if (toCall === 0) { const b = above(s, o.bet); up = b + (1 - b) * o.bluff; go = 1; }
+    else { up = canRaise ? above(s, o.raise) : 0; go = Math.max(up, above(s, toCall / (pot + toCall) - o.lay)); }
+    return [1 - go, go - up, up];
+  }
+
   // ---- Pricing: the expected value of every legal action (pokersim/pricing.py is the same algorithm in Python) ----
-  // A pure function of what the hero can see. It enumerates every hand in villain's range over the possible boards
-  // (all of them on the turn and river, a fixed sample of RUNOUTS on the flop and four times that before it), and assumes villain folds by this
-  // bot's own calling rule, re-raises only an opening raise (best RERAISE of hands), and that no more chips go in on later streets.
-  const RUNOUTS = 300, RERAISE = 0.08, CLOSE = 0.02, LAY = 0.05, NOISE = 0.06;   // CLOSE: within 2% of the pot counts as a tie
+  // A function of what the hero can see: his cards, the board, who the opponent is and what he has done in this hand.
+  // Every hand he could hold is weighted by how likely he was to act that way with it. Boards still to come are all
+  // enumerated on the turn and sampled on the flop; before the flop the equity of each hand against each other hand is read
+  // from web/preflop.json. A bet or raise is priced against his chances of folding, calling and
+  // raising back; after a raise back the hero calls or folds. No chips are assumed to go in on later streets.
+  const RUNOUTS = 300, CLOSE = 0.02, FLOOR = 0.001;   // CLOSE: within 2% of the pot counts as a tie
   const HI = new Int32Array(8192), TOP = [1, 2, 3, 4, 5].map(() => new Int32Array(8192)), STR = new Int8Array(8192).fill(-1), CNT = new Int8Array(8192);
   for (let m = 1; m < 8192; m++) {
     let left = m, got = 0;
@@ -211,56 +233,84 @@
     if (need === 0) return [board];
     if (need === 1) return rest.map(c => board.concat(c));
     const r = rng(seed), out = [];
-    for (let i = 0; i < (need === 5 ? 4 : 1) * RUNOUTS; i++) out.push(board.concat(r.sample(rest, need)));
+    for (let i = 0; i < RUNOUTS; i++) out.push(board.concat(r.sample(rest, need)));
     return out;
   }
-  const PRICED = new Map();
-  function priceActions(v) {
-    const legal = legalActions(v), memo = JSON.stringify([v.street, v.hole, v.board, v.pot, v.toCall, v.myBet, v.oppBet, v.stack, legal, v.range]);
-    if (PRICED.has(memo)) return PRICED.get(memo);
-    const hole = v.hole.map(cardId), board = v.board.map(cardId), used = new Set(hole.concat(board));
+  const remember = (map, size, k, make) => { if (!map.has(k)) { const x = make(); if (map.size >= size) map.clear(); map.set(k, x); } return map.get(k); };
+  let EQ = null;
+  const usePreflop = T => { EQ = T.eq; };                    // web/preflop.json; the page must call this before a live hand
+  // Where two cards sit in the 13 x 13 grid, aces first: suited above the diagonal, offsuit below.
+  function handIndex(a, b) { const hi = 12 - Math.max(a >> 2, b >> 2), lo = 12 - Math.min(a >> 2, b >> 2); return (a & 3) === (b & 3) ? hi * 13 + lo : lo * 13 + hi; }
+  const TABLES = new Map(), PRICED = new Map();
+  // For every hand villain could hold: its preflop percentile, the hero's equity against it, and its own equity against a
+  // random hand.
+  const handTable = (holeCards, boardCards) => remember(TABLES, 40, holeCards.join("") + boardCards.join(""), () => {
+    const hole = holeCards.map(cardId), board = boardCards.map(cardId), used = new Set(hole.concat(board));
     let seed = 17; for (const c of hole.concat(board)) seed = (Math.imul(seed, 31) + c) >>> 0;
     const D = fullDeck(), rest = []; for (let c = 0; c < 52; c++) if (!used.has(c)) rest.push(c);
-    const A = [], B = [], inR = [], P = [];
-    for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) {
-      const h = [D[rest[i]], D[rest[j]]]; A.push(rest[i]); B.push(rest[j]); P.push(pct(h)); inR.push(inRange(v.range, h, v.board));
+    const A = [], B = [], p = [], at = new Int32Array(2704).fill(-1);
+    for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) { at[rest[i] * 52 + rest[j]] = A.length; A.push(rest[i]); B.push(rest[j]); p.push(pct([D[rest[i]], D[rest[j]]])); }
+    const N = A.length, eq = new Float64Array(N), s = new Float64Array(N);
+    if (!board.length) {
+      const me = handIndex(hole[0], hole[1]);
+      for (let k = 0; k < N; k++) { const his = handIndex(A[k], B[k]); eq[k] = his <= me ? EQ[me][his] / 10000 : 1 - EQ[his][me] / 10000; }
+      return { N, A, B, p, eq, s, at };
     }
-    const N = A.length, any = inR.some(Boolean), win = new Float64Array(N), str = new Float64Array(N), cnt = new Float64Array(N), sc = new Int32Array(N);
+    const cnt = new Float64Array(N), sc = new Int32Array(N);
     for (const b of boards(rest, board, seed)) {
       const base = new Int32Array(8), on = new Uint8Array(52); let n = 0;
       for (const c of b) { const r = 1 << (c >> 2); base[3] |= base[2] & r; base[2] |= base[1] & r; base[1] |= base[0] & r; base[0] |= r; base[4 + (c & 3)] |= r; on[c] = 1; }
       const me = score7(base, hole[0], hole[1]), list = new Int32Array(N);
       for (let k = 0; k < N; k++) if (on[A[k]] || on[B[k]]) sc[k] = -1; else list[n++] = sc[k] = score7(base, A[k], B[k]);
-      const sorted = list.subarray(0, n).sort(), at = new Map();
-      for (let i = 0; i < n;) { let j = i; while (j < n && sorted[j] === sorted[i]) j++; at.set(sorted[i], (i + j) / 2 / n); i = j; }
-      for (let k = 0; k < N; k++) if (sc[k] >= 0) { cnt[k]++; win[k] += me > sc[k] ? 1 : me === sc[k] ? 0.5 : 0; str[k] += at.get(sc[k]); }
+      const sorted = list.subarray(0, n).sort(), rank = new Map();
+      for (let i = 0; i < n;) { let j = i; while (j < n && sorted[j] === sorted[i]) j++; rank.set(sorted[i], (i + j) / 2 / n); i = j; }
+      for (let k = 0; k < N; k++) if (sc[k] >= 0) { cnt[k]++; eq[k] += me > sc[k] ? 1 : me === sc[k] ? 0.5 : 0; s[k] += rank.get(sc[k]); }
     }
-    let n = 0, eq = 0;
-    for (let k = 0; k < N; k++) if ((!any || inR[k]) && cnt[k]) { n++; eq += win[k] / cnt[k]; }
-    eq /= n;
-    const evs = {}; let foldPct = null;
+    for (let k = 0; k < N; k++) { eq[k] /= cnt[k]; s[k] /= cnt[k]; }
+    return { N, A, B, p, eq, s, at };
+  });
+  // hist: his actions so far, each [board cards out, what he faced, the pot, whether he could raise, action].
+  const priceActions = (v, opp = "table", hist = []) => remember(PRICED, 200, JSON.stringify([v.street, v.hole, v.board, v.pot, v.toCall, v.myBet, v.oppBet, v.stack, v.nBets, legalActions(v), opp, hist]), () => {
+    const o = opponent(opp), legal = legalActions(v), pre = v.street === "preflop", T = handTable(v.hole, v.board), { N } = T, w = new Float64Array(N).fill(1);
+    for (const [n, faced, was, could, act] of hist) {       // what he has done so far says what he is likely to hold
+      const past = n ? handTable(v.hole, v.board.slice(0, n)) : null, i = act === "fold" ? 0 : act === "call" || act === "check" ? 1 : 2;
+      for (let k = 0; k < N; k++) {
+        const c = odds(o, !n, faced, was, could, T.p[k], n ? past.s[past.at[T.A[k] * 52 + T.B[k]]] : 0)[i];
+        w[k] *= n ? Math.max(c, FLOOR) : c;
+      }
+    }
+    let sum = w.reduce((a, b) => a + b, 0), eq = 0;
+    if (!sum) { w.fill(1); sum = N; }
+    for (let k = 0; k < N; k++) { w[k] /= sum; eq += w[k] * T.eq[k]; }
+    const top = v.myBet + v.stack, evs = {}; let foldPct = null;
     for (const act of legal) {
       if (act === "fold") evs.fold = 0;
       else if (act === "check") evs.check = eq * v.pot;
-      else if (act === "call") evs.call = eq * (v.pot + v.toCall) - v.toCall;
-      else {                                                // a bet or a raise: he folds some hands, the rest see it through
-        const to = sizeFor(act, v), put = to - v.myBet, his = to - v.oppBet, need = his / (v.pot + put + his);
-        // after an opening raise his best hands re-raise to three times it; the hero then calls or folds
-        const top = v.myBet + v.stack, open = v.street === "preflop" && v.oppBet === BB && to < top, T3 = Math.min(half(to * 3), top);
-        let go = 0, won = 0, up = 0, upWon = 0;
-        for (let k = 0; k < N; k++) if ((!any || inR[k]) && cnt[k]) {
-          if (open && P[k] <= RERAISE) { up++; upWon += win[k] / cnt[k]; continue; }
-          const c = v.street === "preflop" ? (P[k] <= 0.55 || (his <= 1.5 && P[k] <= 0.7) ? 1 : 0) : Math.min(1, Math.max(0, (str[k] / cnt[k] + LAY + NOISE - need) / (2 * NOISE)));
-          go += c; won += c * win[k] / cnt[k];
+      else if (act === "call" && !(pre && v.oppBet === BB)) evs.call = eq * (v.pot + v.toCall) - v.toCall;
+      else {                                                // a bet, a raise, or just calling the big blind: he still gets to act
+        const to = sizeFor(act, v), put = to - v.myBet, his = to - v.oppBet, can = v.nBets + (his > 0 ? 1 : 0) < MAX_BETS && to < top;
+        let f = 0, c = 0, u = 0, ec = 0, eu = 0;
+        for (let k = 0; k < N; k++) {
+          const q = odds(o, pre, his, v.pot + put, can, T.p[k], T.s[k]);
+          f += w[k] * q[0]; c += w[k] * q[1]; u += w[k] * q[2]; ec += w[k] * q[1] * T.eq[k]; eu += w[k] * q[2] * T.eq[k];
         }
-        foldPct = 1 - (go + up) / n;
-        evs[act] = foldPct * v.pot + (go ? (go / n) * (won / go * (v.pot + put + his) - put) : 0) + (up ? (up / n) * Math.max(-put, upWon / up * 2 * T3 - (T3 - v.myBet)) : 0);
+        const T3 = Math.min(half(to * 3), top), back = u ? Math.max(-put, eu / u * (v.pot - v.myBet - v.oppBet + 2 * T3) - (T3 - v.myBet)) : 0;
+        if (his > 0) foldPct = f;
+        evs[act] = f * v.pot + ec * (v.pot + put + his) - c * put + u * back;
       }
     }
-    const best = legal.reduce((a, b) => evs[b] > evs[a] ? b : a), out = { eq, evs, foldPct, best };
-    if (PRICED.size > 200) PRICED.clear();
-    PRICED.set(memo, out);
-    return out;
+    return { eq, evs, foldPct, best: legal.reduce((a, b) => evs[b] > evs[a] ? b : a) };
+  });
+  // His likely hands in words.
+  function rangeText(opp, hist = []) {
+    const o = opponent(opp), after = []; let pre = "any two cards";
+    for (const [n, faced, , could, act] of hist) {
+      if (n) after.push({ check: "checked", call: "called on", bet: "bet", raise: "raised" }[act] + " the " + { 3: "flop", 4: "turn", 5: "river" }[n]);
+      else if (act === "raise") pre = `his best ${P(faced ? o.reraise : o.attack)} of hands`;
+      else if (act === "call") pre = `his best ${P(faced <= 1.5 ? o.plays : o.plays_big)} of hands` + (could ? `, without the top ${P(o.reraise)} he re-raises` : "");
+      else if (o.attack) pre = `hands outside his best ${P(o.attack)}`;
+    }
+    return pre + (after.length ? "; he " + after.join(", ") : "");
   }
   const VERB = { fold: "Folding", check: "Checking", call: "Calling", bet: "Betting", raise: "Raising" };
   function priceReason(p) {
@@ -277,9 +327,9 @@
   // opts.choices: the hero's actions so far, in order. The bot still works out the math at every hero decision
   // (so the same seed deals the same hand), but the action taken is the hero's, priced by priceActions. When the choices run out the
   // function returns { pending: true, view } with what the hero can see and no villain cards.
-  // opts.stack: both stacks in big blinds (default 100).
+  // opts.stack: both stacks in big blinds (default 100). opts.opp: the opponent's id (default the regular).
   function playHand(id, seed, opts = {}) {
-    const live = Array.isArray(opts.choices), STACK = opts.stack == null ? 100 : opts.stack;
+    const live = Array.isArray(opts.choices), STACK = opts.stack == null ? 100 : opts.stack, oppo = opponent(opts.opp), hist = [];
     let nHero = 0;
     const r = rng(seed), deck = r.shuffle(fullDeck());
     const hero = deck.slice(0, 2), vil = deck.slice(2, 4), runout = deck.slice(4, 9);
@@ -297,20 +347,23 @@
       for (;;) {
         const me = order[turn % 2], opp = order[(turn + 1) % 2];
         const potNow = potPrev + bets.hero + bets.villain;
-        const v = { street, hole: me === "hero" ? hero : vil, board, pot: potNow, toCall: bets[opp] - bets[me], myBet: bets[me], oppBet: bets[opp], stack: stacks[me], canRaise: nBets < MAX_BETS && stacks[opp] > 0, range: { ...R } };
-        let [act, to, m] = me === "hero" ? heroDecide(v, r) : villainDecide(v, r);
+        const v = { street, hole: me === "hero" ? hero : vil, board, pot: potNow, toCall: bets[opp] - bets[me], myBet: bets[me], oppBet: bets[opp], stack: stacks[me], canRaise: nBets < MAX_BETS && stacks[opp] > 0, range: { ...R }, nBets };
+        let [act, to, m] = me === "hero" ? heroDecide(v, r) : villainDecide(v, r, oppo);
         let advice = act, mine = null;
         if (me === "hero" && live) {
           const legal = legalActions(v);
-          if (nHero >= opts.choices.length) return { pending: true, id, seed, stack: STACK, hero, board, events,
+          if (nHero >= opts.choices.length) return { pending: true, id, seed, stack: STACK, opp: oppo.id, hero, board, events,
             decisions: decisions.map(({ truth, ...d }) => d),
             view: { s: street, pot: potNow, call: v.toCall, stack: v.stack, options: legal.map(a => ({ act: a, to: sizeFor(a, v) })) } };
           act = opts.choices[nHero++];
           if (!legal.includes(act)) throw new Error(`${act} is not allowed here: ${legal.join(", ")}`);
-          const p = priceActions(v);                        // the graded numbers replace the bot's quick estimate
-          m = { ...m, eq: p.eq, evc: p.evs.call ?? null, why: priceReason(p) }; advice = p.best;
+          const p = priceActions(v, oppo.id, hist);                        // the graded numbers replace the bot's quick estimate
+          m = { ...m, eq: p.eq, evc: v.street === "preflop" && v.oppBet === BB && oppo.attack ? null : p.evs.call ?? null,
+                // evc is null if he can raise after a call: then no simple formula holds
+                rng: rangeText(oppo.id, hist), why: priceReason(p) }; advice = p.best;
           mine = { you: act, loss: evLoss(p.evs, act, v.pot + v.toCall), evs: Object.fromEntries(Object.entries(p.evs).map(([a, x]) => [a, round2(x)])) }; to = sizeFor(act, v);
         }
+        if (me === "villain") hist.push([board.length, v.toCall, v.pot, v.canRaise && v.stack > v.toCall, act]);
         to = act === "fold" ? 0 : Math.min(to, bets[me] + stacks[me]);
         const ev = { s: street, a: me, act, to, pot: potNow };
         events.push(ev);
@@ -320,7 +373,7 @@
         ev.pot = potPrev + bets.hero + bets.villain;
         if (act === "bet" || act === "raise") {
           nBets++; acted.clear(); acted.add(me);
-          if (me === "villain") { if (street === "preflop") R.top = RERAISE; else R.piece = true; }
+          if (me === "villain") { if (street === "preflop") R.top = 0.067; else R.piece = true; }
         } else {
           acted.add(me);
           if (me === "villain" && act === "call") { if (street === "preflop") R.top = 0.55; else R.piece = true; }
@@ -339,7 +392,7 @@
     const h = { id, seed, hero, villain: vil, runout, events, decisions, truth,
       result: { winner, showdown, folded, pot: potPrev, hero_net: Math.round(net * 100) / 100,
         hero_hand: showdown ? describe(hero.concat(runout)) : null, villain_hand: showdown ? describe(vil.concat(runout)) : null } };
-    if (live) { h.live = true; h.stack = STACK; }
+    if (live) { h.live = true; h.stack = STACK; h.opp = oppo.id; }
     h.lesson = lessonFor(h)[1] || (folded ? `${folded === "hero" ? "You" : "Villain"} folded ${events[events.length - 1].s}` : "A routine hand");
     return h;
   }
@@ -437,7 +490,7 @@
     return r.shuffle(out);
   }
 
-  const api = { evaluate, describe, exactEquity, equityVsRange, playHand, lessonFor, rng, pct, CATS, legalActions, sizeFor, evLoss, priceActions, priceReason, score7, cardId,
-    LEVELS, RULES, newState, migrate, levelOf, floorOf, handStack, settle, drillSpot, drillAnswer, refill, lessonOf, bestOf, preflopDeck, review, pickSet };
-  if (typeof module !== "undefined") module.exports = api; else root.PokerEngine = api;
+  const api = { evaluate, describe, exactEquity, equityVsRange, playHand, lessonFor, rng, pct, CATS, legalActions, sizeFor, evLoss, priceActions, priceReason, rangeText, OPPONENTS, opponent, opponentFor, score7, cardId,
+    LEVELS, RULES, newState, migrate, levelOf, floorOf, handStack, settle, drillSpot, drillAnswer, refill, lessonOf, bestOf, preflopDeck, review, pickSet, usePreflop };
+  if (typeof module !== "undefined") { usePreflop(require("./preflop.json")); module.exports = api; } else root.PokerEngine = api;
 })(this);
