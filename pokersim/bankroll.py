@@ -2,8 +2,8 @@
 a test runs both and compares them.
 
 One currency, never sold and never redeemable. A state is a plain dict so it reads the same in both languages:
-    {"v": 2, "level": 1, "chips": 400, "window": [...], "hands": 0, "refills": {"day": "", "n": 0}, "live": None, "drill": 0}
-drill is the highest level at which a lesson set has been passed.
+    {"v": 2, "level": 1, "chips": 400, "window": [...], "hands": 0, "refills": {"day": "", "n": 0}, "live": None, "drill": 0, "srs": {}}
+drill is the highest level at which that level's lesson set has been passed; srs is the review schedule (preflop.py).
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ RULES = {"startChips": 400, "tableStack": 100, "minStack": 10, "window": 100, "a
 
 def new_state() -> dict:
     return {"v": 2, "level": 1, "chips": RULES["startChips"], "window": [], "hands": 0,
-            "refills": {"day": "", "n": 0}, "live": None, "drill": 0}
+            "refills": {"day": "", "n": 0}, "live": None, "drill": 0, "srs": {}}
 
 
 def level_of(s: dict) -> dict:
@@ -76,14 +76,20 @@ def drill_spot(rng) -> dict:
     return {"pot": pot, "call": call, "eq": eq, "answer": drill_answer(pot, call, eq)}
 
 
-def refill(s: dict, correct: int, day: str) -> dict:
-    """A passed drill set counts towards the next level, and refills the bankroll to the level's floor a limited
-    number of times a day.
+def lesson_of(s: dict) -> str:
+    """The lesson that counts towards the next level: pot odds at level 1, preflop ranges from level 2."""
+    return "odds" if s["level"] == 1 else "preflop"
+
+
+def refill(s: dict, correct: int, day: str, lesson: str = "odds") -> dict:
+    """A passed set of this level's lesson counts towards the next level, and any passed set refills the bankroll to the
+    level's floor a limited number of times a day.
     Returns {"state", "ok", "why"}; why is "score", "full", "cap" or ""."""
     n = s["refills"]["n"] if s["refills"]["day"] == day else 0
     if correct < RULES["drillPass"]:
         return {"state": s, "ok": False, "why": "score"}
-    s = {**s, "drill": s["level"]}
+    if lesson == lesson_of(s):
+        s = {**s, "drill": s["level"]}
     if s["chips"] >= floor_of(s):
         return {"state": s, "ok": False, "why": "full"}
     if n >= RULES["refillsPerDay"]:

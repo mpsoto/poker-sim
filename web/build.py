@@ -1,4 +1,4 @@
-"""Build the web replayer from template.html, engine.js and hands.json.
+"""Build the web replayer from template.html, engine.js, hands.json and preflop.json.
 
     python3 web/build.py            # web/index.html: one file, math library and font from CDNs (needs a network)
     python3 web/build.py --dist     # dist/: an offline, installable web app (what Capacitor wraps for iOS)
@@ -41,7 +41,8 @@ def _fill(head: str, katex_script: str, tail: str, hands=None, mode: str = "play
     # "</" is escaped so no text in a hand can close the script tag it is inlined into
     data = (WEB / "hands.json").read_text() if hands is None else json.dumps(list(hands)).replace("</", "<\\/")
     parts = {"__HEAD_ASSETS__": head, "__KATEX_SCRIPT__": katex_script, "__TAIL__": tail,
-             "__ENGINE__": (WEB / "engine.js").read_text(), "__DATA__": data, "__MODE__": mode}
+             "__ENGINE__": (WEB / "engine.js").read_text(), "__DATA__": data,
+             "__PREFLOP__": (WEB / "preflop.json").read_text().strip(), "__MODE__": mode}
     for key, value in parts.items():
         if s.count(key) != 1:
             raise ValueError(f"template.html must contain {key} exactly once")

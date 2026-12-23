@@ -2,8 +2,9 @@
 the two number for number.
 
 A pure function of what the hero can see. It enumerates every hand in villain's range over the possible boards (all
-of them on the turn and river, a fixed sample of RUNOUTS before that), and assumes villain folds by this bot's own
-calling rule, never re-raises, and that no more chips go in on later streets."""
+of them on the turn and river, a fixed sample of RUNOUTS on the flop and four times that before it), and assumes
+villain folds by this bot's own calling rule, re-raises only an opening raise (with the best RERAISE of hands), and that no more chips go in on later
+streets."""
 from __future__ import annotations
 
 import math
@@ -15,6 +16,7 @@ from .cards import RANKS, SUITS, preflop_percentile
 from .equity import Range
 
 RUNOUTS = 300
+RERAISE = 0.08            # villain re-raises an opening raise with this share of hands
 CLOSE = 0.02              # a gap within 2% of the pot counts as a tie
 LAY, NOISE = 0.05, 0.06   # villain calls when equity against a random hand, +/- NOISE, plus LAY beats the price
 
@@ -89,7 +91,7 @@ def _boards(rest: list, board: list, seed: int) -> list:
     if need == 1:
         return [board + [c] for c in rest]
     r, out = _mulberry(seed), []
-    for _ in range(RUNOUTS):
+    for _ in range((4 if need == 5 else 1) * RUNOUTS):
         a = list(rest)
         for i in range(need):
             j = i + int(r() * (len(a) - i))
@@ -99,7 +101,7 @@ def _boards(rest: list, board: list, seed: int) -> list:
 
 
 @lru_cache(maxsize=256)
-def _price(street, hole, board, pot, to_call, my_bet, opp_bet, sizes, top_pct, needs_piece) -> dict:
+def _price(street, hole, board, pot, to_call, my_bet, opp_bet, stack, sizes, top_pct, needs_piece) -> dict:
     rng_model, me, on = Range(top_pct, needs_piece), [card_id(c) for c in hole], [card_id(c) for c in board]
     seed = 17
     for c in me + on:
@@ -138,10 +140,18 @@ def _price(street, hole, board, pot, to_call, my_bet, opp_bet, sizes, top_pct, n
                 go = ((pct <= 0.55) | ((his <= 1.5) & (pct <= 0.7))).astype(float)
             else:
                 go = np.clip((s + LAY + NOISE - need) / (2 * NOISE), 0, 1)
-            fold_pct, share = 1 - float(go.mean()), float(go.mean())
+            # after an opening raise his best hands re-raise to three times it; the hero then calls or folds
+            top = my_bet + stack
+            up = (pct <= RERAISE) & (street == "preflop" and opp_bet == 1 and to < top)
+            go = np.where(up, 0, go)
+            share, p_up = float(go.mean()), float(up.mean())
+            fold_pct = 1 - share - p_up
             evs[action] = fold_pct * pot
             if share:
                 evs[action] += share * (float((go * won).sum() / go.sum()) * (pot + put + his) - put)
+            if p_up:
+                t3 = min(round(to * 3 * 2) / 2, top)
+                evs[action] += p_up * max(-put, float(won[up].mean()) * 2 * t3 - (t3 - my_bet))
     return dict(equity=eq, evs=evs, fold_pct=fold_pct, best=max(evs, key=evs.get))
 
 
@@ -149,7 +159,7 @@ def price_actions(v, sizes: list) -> dict:
     """equity, evs (big blinds, by action), fold_pct (how often he folds to the bet or raise) and best, for a View and
     its legal (action, size) pairs."""
     r = v.villain_range
-    return _price(v.street, tuple(v.hole), tuple(v.board), v.pot, v.to_call, v.my_bet, v.opp_bet, tuple(sizes),
+    return _price(v.street, tuple(v.hole), tuple(v.board), v.pot, v.to_call, v.my_bet, v.opp_bet, v.stack, tuple(sizes),
                   r.top_pct, r.needs_piece)
 
 

@@ -99,8 +99,8 @@ with t_replay:
     played = st.session_state.get("played")
     if played is None:
         st.caption("Tap the opening screen to deal in. Play: you make each decision in a fresh hand. Replay: five "
-                   "hands picked in advance, and \"Deal a new hand\" for one the bot plays. Lessons: a pot-odds "
-                   "drill that refills the play-money bankroll.")
+                   "hands picked in advance, and \"Deal a new hand\" for one the bot plays. Lessons: pot odds "
+                   "and preflop ranges; passing a set refills the play-money bankroll.")
         page = build_html()
     else:
         st.caption(f"The most instructive hands from your session of {played[0]} hands (seed {played[1]}). "
@@ -129,12 +129,13 @@ with t_how:
 """
                 + f"""- **Play money** (`pokersim/bankroll.py`): you start with {RULES['startChips']} chips and sit down with up to
   {RULES['tableStack']} big blinds. Chips are never sold and never paid out. Under {RULES['minStack']} big blinds you
-  cannot sit down; {RULES['drillPass']} right out of {RULES['drillSize']} in a pot-odds lesson refills the bankroll to
+  cannot sit down; {RULES['drillPass']} right out of {RULES['drillSize']} in a lesson refills the bankroll to
   one table stack, at most {RULES['refillsPerDay']} times a day. The next level opens when your last {RULES['window']}
-  decisions gave up {RULES['advanceLoss']} big blinds or less each on average and you have passed a lesson set at your
-  current level.
+  decisions gave up {RULES['advanceLoss']} big blinds or less each on average and you have passed a set of your
+  current level's lesson.
 - **Levels and stakes**: {'; '.join(f"{l['n']}. {l['name']} ({l['bb']} chips a big blind)" for l in LEVELS)}.
-  Today the levels change the stakes only; lessons and opponents for levels 2 to 6 are still to come.
+  Level 1 has a pot-odds lesson and level 2 a preflop range lesson with spaced repetition; lessons for levels 3 to 6
+  are still to come.
 """
                 + """
 **Known simplifications.** Heads-up only, fixed bet sizes (2/3 pot, 3x raises), a crude range model, and a

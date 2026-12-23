@@ -49,7 +49,7 @@ before you submit.
 
 - **It must be more than a website in a wrapper** (the "minimum functionality" rule). The app now has live play
   with graded decisions, a play-money bankroll with levels, a lesson drill and the replayer, all offline. Whether
-  that is enough is Apple's judgement, and it is still a web view with no native features. Levels 2 to 6 differ
+  that is enough is Apple's judgement, and it is still a web view with no native features. Levels 3 to 6 differ
   only in stakes; a reviewer who plays that far will see it.
 - **Simulated gambling.** There is no real money, no purchase and no prize, and the app says so. A poker game
   still has to declare simulated gambling in the age-rating questions, which raises the rating. Never add a way to

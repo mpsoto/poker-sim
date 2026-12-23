@@ -175,9 +175,9 @@
   const round2 = x => Math.floor(x * 100 + 0.5) / 100;
   // ---- Pricing: the expected value of every legal action (pokersim/pricing.py is the same algorithm in Python) ----
   // A pure function of what the hero can see. It enumerates every hand in villain's range over the possible boards
-  // (all of them on the turn and river, a fixed sample of RUNOUTS before that), and assumes villain folds by this
-  // bot's own calling rule, never re-raises, and that no more chips go in on later streets.
-  const RUNOUTS = 300, CLOSE = 0.02, LAY = 0.05, NOISE = 0.06;   // CLOSE: within 2% of the pot counts as a tie
+  // (all of them on the turn and river, a fixed sample of RUNOUTS on the flop and four times that before it), and assumes villain folds by this
+  // bot's own calling rule, re-raises only an opening raise (best RERAISE of hands), and that no more chips go in on later streets.
+  const RUNOUTS = 300, RERAISE = 0.08, CLOSE = 0.02, LAY = 0.05, NOISE = 0.06;   // CLOSE: within 2% of the pot counts as a tie
   const HI = new Int32Array(8192), TOP = [1, 2, 3, 4, 5].map(() => new Int32Array(8192)), STR = new Int8Array(8192).fill(-1), CNT = new Int8Array(8192);
   for (let m = 1; m < 8192; m++) {
     let left = m, got = 0;
@@ -211,7 +211,7 @@
     if (need === 0) return [board];
     if (need === 1) return rest.map(c => board.concat(c));
     const r = rng(seed), out = [];
-    for (let i = 0; i < RUNOUTS; i++) out.push(board.concat(r.sample(rest, need)));
+    for (let i = 0; i < (need === 5 ? 4 : 1) * RUNOUTS; i++) out.push(board.concat(r.sample(rest, need)));
     return out;
   }
   const PRICED = new Map();
@@ -245,13 +245,16 @@
       else if (act === "call") evs.call = eq * (v.pot + v.toCall) - v.toCall;
       else {                                                // a bet or a raise: he folds some hands, the rest see it through
         const to = sizeFor(act, v), put = to - v.myBet, his = to - v.oppBet, need = his / (v.pot + put + his);
-        let go = 0, won = 0;
+        // after an opening raise his best hands re-raise to three times it; the hero then calls or folds
+        const top = v.myBet + v.stack, open = v.street === "preflop" && v.oppBet === BB && to < top, T3 = Math.min(half(to * 3), top);
+        let go = 0, won = 0, up = 0, upWon = 0;
         for (let k = 0; k < N; k++) if ((!any || inR[k]) && cnt[k]) {
+          if (open && P[k] <= RERAISE) { up++; upWon += win[k] / cnt[k]; continue; }
           const c = v.street === "preflop" ? (P[k] <= 0.55 || (his <= 1.5 && P[k] <= 0.7) ? 1 : 0) : Math.min(1, Math.max(0, (str[k] / cnt[k] + LAY + NOISE - need) / (2 * NOISE)));
           go += c; won += c * win[k] / cnt[k];
         }
-        foldPct = 1 - go / n;
-        evs[act] = foldPct * v.pot + (go ? (go / n) * (won / go * (v.pot + put + his) - put) : 0);
+        foldPct = 1 - (go + up) / n;
+        evs[act] = foldPct * v.pot + (go ? (go / n) * (won / go * (v.pot + put + his) - put) : 0) + (up ? (up / n) * Math.max(-put, upWon / up * 2 * T3 - (T3 - v.myBet)) : 0);
       }
     }
     const best = legal.reduce((a, b) => evs[b] > evs[a] ? b : a), out = { eq, evs, foldPct, best };
@@ -317,7 +320,7 @@
         ev.pot = potPrev + bets.hero + bets.villain;
         if (act === "bet" || act === "raise") {
           nBets++; acted.clear(); acted.add(me);
-          if (me === "villain") { if (street === "preflop") R.top = 0.10; else R.piece = true; }
+          if (me === "villain") { if (street === "preflop") R.top = RERAISE; else R.piece = true; }
         } else {
           acted.add(me);
           if (me === "villain" && act === "call") { if (street === "preflop") R.top = 0.55; else R.piece = true; }
@@ -361,9 +364,9 @@
     { n: 1, name: "Pot odds", bb: 2 }, { n: 2, name: "Preflop ranges", bb: 4 }, { n: 3, name: "Equity against ranges", bb: 10 },
     { n: 4, name: "Bet sizing", bb: 20 }, { n: 5, name: "Range construction", bb: 50 }, { n: 6, name: "Exploitation", bb: 100 }];
   const RULES = { startChips: 400, tableStack: 100, minStack: 10, window: 100, advanceLoss: 0.1, drillSize: 10, drillPass: 8, refillsPerDay: 3 };
-  const newState = () => ({ v: 2, level: 1, chips: RULES.startChips, window: [], hands: 0, refills: { day: "", n: 0 }, live: null, drill: 0 });
+  const newState = () => ({ v: 2, level: 1, chips: RULES.startChips, window: [], hands: 0, refills: { day: "", n: 0 }, live: null, drill: 0, srs: {} });
   // Progress saved before every action was graded: keep the level and chips, restart the grading window.
-  const migrate = s => !s || !LEVELS[s.level - 1] ? null : s.v === 2 ? s : s.v === 1 ? { ...s, v: 2, window: [], drill: 0 } : null;
+  const migrate = s => !s || !LEVELS[s.level - 1] ? null : s.v === 2 ? { srs: {}, ...s } : s.v === 1 ? { ...s, v: 2, window: [], drill: 0, srs: {} } : null;
   const levelOf = s => LEVELS[s.level - 1];
   const floorOf = s => RULES.tableStack * levelOf(s).bb;           // a refill tops the bankroll up to one full table stack
   // Big blinds the hero sits down with: up to 100, never more than the bankroll covers, 0 when under the minimum.
@@ -386,17 +389,55 @@
     return { pot, call, eq, answer: drillAnswer(pot, call, eq) };
   }
   const drillAnswer = (pot, call, eq) => eq >= call / (pot + call) ? "call" : "fold";
-  // A passed drill set counts towards the next level, and refills the bankroll to the level's floor a limited number of times a day.
-  function refill(s, correct, day) {
+  // The lesson that counts towards the next level: pot odds at level 1, preflop ranges from level 2.
+  const lessonOf = s => s.level === 1 ? "odds" : "preflop";
+  // A passed set of this level's lesson counts towards the next level, and any passed set refills the bankroll to the level's floor a limited number of times a day.
+  function refill(s, correct, day, lesson = "odds") {
     const n = s.refills.day === day ? s.refills.n : 0;
     if (correct < RULES.drillPass) return { state: s, ok: false, why: "score" };
-    s = { ...s, drill: s.level };
+    if (lesson === lessonOf(s)) s = { ...s, drill: s.level };
     if (s.chips >= floorOf(s)) return { state: s, ok: false, why: "full" };
     if (n >= RULES.refillsPerDay) return { state: s, ok: false, why: "cap" };
     return { state: { ...s, chips: floorOf(s), refills: { day, n: n + 1 } }, ok: true, why: "" };
   }
 
+  // ---- Preflop range lessons and their spaced repetition (pokersim/preflop.py is the same rules in Python) ----
+  // T is web/preflop.json. srs maps "chart:hand" to [box, due day]; a miss goes back to box 0 and is due at once.
+  const INTERVALS = [0, 1, 3, 7, 16, 35], MAX_DUE = 8, MIN_CLASS = 5;
+  const bestOf = ev => Object.keys(ev).reduce((a, b) => ev[b] > ev[a] ? b : a);
+  // The quizzed charts. Near-ties are left out, and so are charts with only one real answer.
+  function preflopDeck(T) {
+    return T.charts.map(c => {
+      const by = {};
+      T.hands.forEach((h, i) => {
+        const ev = c.ev[i], a = bestOf(ev), others = Object.keys(ev).filter(b => b !== a);
+        if (others.every(b => evLoss(ev, b, c.pot) > 0)) (by[a] ??= []).push([c.id + ":" + h, Math.min(...others.map(b => ev[a] - ev[b])) / c.pot]);
+      });
+      return [c.id, Object.fromEntries(["fold", "call", "raise"].filter(a => (by[a] || []).length >= MIN_CLASS).map(a => [a, by[a]]))];
+    }).filter(([, by]) => Object.keys(by).length > 1);
+  }
+  function review(srs, key, ok, day) {
+    const box = ok ? Math.min((srs[key] || [0])[0] + 1, INTERVALS.length - 1) : 0;
+    return { ...srs, [key]: [box, day + INTERVALS[box]] };
+  }
+  // Spots for one lesson: those due first (at most MAX_DUE), then new ones, close decisions more often.
+  function pickSet(deck, srs, r, day, size = RULES.drillSize) {
+    const seen = Object.keys(srs).sort((a, b) => srs[a][1] - srs[b][1] || (a < b ? -1 : 1));
+    const out = seen.filter(k => srs[k][1] <= day).slice(0, MAX_DUE);
+    while (out.length < size) {
+      const fresh = deck.map(([, by]) => Object.values(by).map(v => v.filter(s => !srs[s[0]] && !out.includes(s[0]))).filter(v => v.length)).filter(v => v.length);
+      if (!fresh.length) break;
+      const answers = fresh[Math.floor(r() * fresh.length)], spots = answers[Math.floor(r() * answers.length)];
+      const weights = spots.map(s => 1 / (0.05 + s[1]));
+      let x = r() * weights.reduce((a, b) => a + b, 0), i = 0;
+      while (i < spots.length - 1 && x >= weights[i]) x -= weights[i++];
+      out.push(spots[i][0]);
+    }
+    out.push(...seen.filter(k => !out.includes(k)).slice(0, size - out.length));
+    return r.shuffle(out);
+  }
+
   const api = { evaluate, describe, exactEquity, equityVsRange, playHand, lessonFor, rng, pct, CATS, legalActions, sizeFor, evLoss, priceActions, priceReason, score7, cardId,
-    LEVELS, RULES, newState, migrate, levelOf, floorOf, handStack, settle, drillSpot, drillAnswer, refill };
+    LEVELS, RULES, newState, migrate, levelOf, floorOf, handStack, settle, drillSpot, drillAnswer, refill, lessonOf, bestOf, preflopDeck, review, pickSet };
   if (typeof module !== "undefined") module.exports = api; else root.PokerEngine = api;
 })(this);

@@ -63,7 +63,10 @@ The table has three modes.
   chart compares each estimate with what was true. A hand in progress survives a reload.
 - **Replay.** Step through hands a bot played strictly by the math, answer each decision first if you like, and
   deal new ones. Hands you played are added to the list until the page is reloaded.
-- **Lessons.** A pot-odds drill: ten spots with the equity given exactly, call or fold.
+- **Lessons.** Two drills of ten spots. Pot odds: the equity is given exactly, call or fold. Preflop ranges: raise, call
+  or fold a starting hand against three kinds of opponent, with a chart of all 169 hands after each answer. Preflop
+  spots are scheduled by spaced repetition: a miss is back in the next set, and right answers return after 1, 3, 7, 16
+  and 35 days. Near-ties are never asked.
 
 The play-money bankroll (rules in `pokersim/bankroll.py`, the same in `web/engine.js`):
 
@@ -73,13 +76,13 @@ The play-money bankroll (rules in `pokersim/bankroll.py`, the same in `web/engin
 | Table stack | up to 100 big blinds, never more than the bankroll covers |
 | Too short to sit down | under 10 big blinds |
 | Refill | 8 right out of 10 in a lesson set tops a short bankroll up to one table stack, at most 3 times a day |
-| Next level | the last 100 decisions gave up 0.1 big blinds or less each on average, and a lesson set was passed at this level |
+| Next level | the last 100 decisions gave up 0.1 big blinds or less each on average, and a set of this level's lesson was passed (pot odds at level 1, preflop ranges from level 2) |
 | Stakes by level | 2, 4, 10, 20, 50, 100 chips a big blind |
 
 Every action is priced: folding, checking, calling, betting and raising each get an expected value against the
 opponent's modelled range (`pokersim/pricing.py`, the same in `web/engine.js`). The loss is the gap between your
 choice and the best one; a gap within 2% of the pot counts as nothing. The model knows this opponent's calling rule,
-so it includes how often he folds. It assumes he never re-raises and that no chips go in on later streets, and its
+so it includes how often he folds. It assumes he re-raises only your opening raise and that no chips go in on later streets, and its
 advice is tuned to him: against someone who folds or raises differently, the best action can change. The bot in Replay
 follows a simpler rule, so its choices are sometimes not the best-priced ones.
 The level rule was set by simulation so that never folding or betting, folding to every bet, always raising and random play
@@ -105,6 +108,8 @@ node --test web/engine.test.js    # JavaScript engine: the same checks for live 
   With a list of the hero's choices, `play_hand` plays those instead of the bot's, pauses when they run out, and
   prices each choice.
 - `pokersim/pricing.py`: the expected value of every legal action, which grades live play
+- `pokersim/preflop.py`: the preflop charts (`python -m pokersim.preflop` rebuilds `web/preflop.json`) and the review
+  schedule
 - `pokersim/bankroll.py`: the play-money bankroll, levels, and the pot-odds drill
 - `pokersim/session.py`: a session summarised for display, and each hand in the form the web replayer reads
 - `pokersim/lessons.py`: scores hands for close calls (equity near the pot-odds
@@ -116,5 +121,6 @@ node --test web/engine.test.js    # JavaScript engine: the same checks for live 
 ## Known simplifications
 
 Heads-up only, hero always on the button, fixed bet sizes (2/3 pot, 3x raises), a crude range model, and a
-rule-based advisor and opponent rather than a solver. The six levels change the stakes only: every level uses the
-same opponent and the same pot-odds lesson. These are the next things to improve.
+rule-based advisor and opponent rather than a solver. The table opponent is the same at every
+level, and levels 3 to 6 have no lesson of their own yet. The preflop charts assume no more chips go in later in the
+hand, which flatters weak hands a little. These are the next things to improve.

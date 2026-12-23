@@ -64,7 +64,9 @@ def test_following_the_math_replays_the_bot_hand():
 VIEWS = [
     # street, hole, board, pot, to_call, my_bet, opp_bet, stack, can_raise, range
     ("preflop", ["7c", "2d"], [], 1.5, 0.5, 0.5, 1, 99.5, True, (1.0, False)),
-    ("preflop", ["Ah", "Ks"], [], 10, 5, 2.5, 7.5, 97.5, True, (0.10, False)),
+    ("preflop", ["Ah", "Ks"], [], 10, 5, 2.5, 7.5, 97.5, True, (0.08, False)),
+    ("preflop", ["Jd", "9d"], [], 1.5, 0.5, 0.5, 1, 9.5, True, (1.0, False)),
+    ("preflop", ["Jd", "9d"], [], 1.5, 0.5, 0.5, 1, 4.5, True, (1.0, False)),
     ("flop", ["Ah", "Kh"], ["Ks", "7d", "2c"], 5, 0, 0, 0, 97.5, True, (0.55, False)),
     ("flop", ["9h", "8h"], ["7h", "6h", "2c"], 8.5, 3.5, 0, 3.5, 97.5, True, (0.55, True)),
     ("turn", ["Qh", "Jd"], ["Ks", "7d", "2c", "2d"], 20, 8, 0, 8, 80, True, (0.55, True)),
@@ -80,9 +82,9 @@ def price(row):
 
 def test_pricing_rewards_betting_strength_and_folding_air():
     p = [price(r) for r in VIEWS]
-    assert p[2]["best"] == "bet" and p[5]["best"] == "bet"             # strong hands: checking gives something up
-    assert ev_loss(p[5]["evs"], "check", 20) > 1
-    assert p[6]["best"] == "fold" and p[6]["evs"]["call"] < -5         # no pair on the river facing a bet
+    assert p[4]["best"] == "bet" and p[7]["best"] == "bet"             # strong hands: checking gives something up
+    assert ev_loss(p[7]["evs"], "check", 20) > 1
+    assert p[8]["best"] == "fold" and p[8]["evs"]["call"] < -5         # no pair on the river facing a bet
     assert all(set(x["evs"]) >= {"fold"} or set(x["evs"]) == {"check", "bet"} for x in p)
 
 

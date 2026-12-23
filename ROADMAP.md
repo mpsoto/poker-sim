@@ -49,9 +49,10 @@ Levels gate both content and opponents:
 - Each level: short lesson, 20-50 drill spots scored by EV loss, then a mini session vs a matching villain.
 - Advance when EV loss per decision is under a threshold over a rolling window; spaced repetition brings back
   missed spots. The hindsight chart becomes the review screen after each session.
-- Shipped: the six levels with stakes, the rolling-window rule (100 decisions, 0.1 bb, plus a passed lesson set), every action priced, and the level 1
-  drill (equity given exactly, call or fold). Not yet: lessons for levels 2 to 6, opponents matched to the level,
-  drills scored by EV loss, spaced repetition. Until then every level plays the same game at higher stakes.
+- Shipped: the six levels with stakes, the rolling-window rule (100 decisions, 0.1 bb, plus a passed lesson
+  set), every action priced, the level 1 drill (equity given exactly, call or fold), and the level 2 preflop range drill
+  with charts, three opponent types and spaced repetition. Not yet: lessons for levels 3 to 6, opponents at the table
+  matched to the level, preflop lessons from the big blind.
 
 ## 4. Chips that replenish through lessons
 - Play-money only: one non-redeemable currency, never sold, never cashed out. This keeps it a training game
@@ -80,7 +81,6 @@ Levels gate both content and opponents:
 - Next: move quotes to `web/quotes.json`, show one between levels tied to the lesson topic.
 
 ## Next slice
-Content for level 2 (preflop ranges): a chart drill with spaced repetition, and a villain whose preflop play
-matches it (sections 2 and 3). Alongside it, the two gaps live play exposed: the hero is always on the button, and
+A villain at the table who plays like the level 2 drill's opponent types (sections 2 and 3). Alongside it, the two gaps live play exposed: the hero is always on the button, and
 bet sizes are fixed, so a bet slider and alternating positions (section 5) come next for the table itself.
 The first build on a Mac (`docs/IOS.md`) can happen at any time and does not depend on either.

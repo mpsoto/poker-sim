@@ -153,7 +153,7 @@ test("playing the best-priced action levels up", () => {
 
 test("progress saved under the old grading keeps its level and chips", () => {
   const old = { v: 1, level: 3, chips: 900, window: [0, 0], hands: 9, refills: { day: "", n: 0 }, live: null };
-  assert.deepStrictEqual(E.migrate(old), { ...old, v: 2, window: [], drill: 0 });
+  assert.deepStrictEqual(E.migrate(old), { ...old, v: 2, window: [], drill: 0, srs: {} });
   assert.strictEqual(E.migrate(null), null);
   assert.strictEqual(E.migrate({ v: 1, level: 9 }), null);
 });

@@ -97,6 +97,12 @@ main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;pad
 .quiz button{min-height:48px;min-width:84px;flex:1;max-width:200px;border-radius:10px;border:1px solid var(--blue);background:#10202a;padding:0 16px}
 .fb{font-size:15px;color:var(--mute)}
 .evs{border-collapse:collapse;margin:10px 0;font-size:15px}.evs td{padding:3px 18px 3px 0}.evs td+td{text-align:right;font-variant-numeric:tabular-nums}.evs .best{color:var(--grn)}.evs i{color:var(--mute);font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(13,minmax(0,1fr));gap:1px;max-width:480px;margin:10px 0 6px;font:600 10px/1 system-ui,sans-serif}
+.grid span{aspect-ratio:1;display:grid;place-items:center;background:#242a31;color:var(--ink);letter-spacing:-.03em}
+.grid .raise{background:#b8481f;color:#fff}.grid .call{background:#1f6f8a;color:#fff}.grid .near{opacity:.55}.grid .me{outline:2.5px solid var(--yel);opacity:1;z-index:1}
+.key{display:flex;gap:14px;flex-wrap:wrap;color:var(--mute);font-size:13px;margin:0 0 12px}.key i{display:inline-block;width:11px;height:11px;margin-right:5px;vertical-align:-1px}
+.pick{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}.pick button{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:#14181d;font-size:15px}.pick button[aria-pressed=true]{border-color:var(--blue);color:var(--blue)}
+.pair{width:92px;height:62px;display:block;margin:4px 0}
 .reveal{background:none;border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 14px;font-size:15px}
 .idle{color:var(--mute)}
 .idle strong{color:var(--ink)}
@@ -134,7 +140,7 @@ __KATEX_SCRIPT__
 <script>__ENGINE__</script>
 <script>
 {
-const HANDS = __DATA__;
+const HANDS = __DATA__, RANGES = __PREFLOP__;
 const SUIT = {s:"♠",h:"♥",d:"♦",c:"♣"}, RED_SUIT = {h:1,d:1};
 const ORDER = ["preflop","flop","turn","river"];
 const $ = id => document.getElementById(id);
@@ -142,6 +148,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">"
 const pct = x => Math.round(x*100) + "%";
 const PE = PokerEngine, cap = w => w[0].toUpperCase() + w.slice(1), num = x => String(+(+x).toFixed(2));
 let H, steps, k = 0, timer = null, answered = {};
+const DECK = PokerEngine.preflopDeck(RANGES);
 let mode = "__MODE__", S, awaiting = false, liveTimer = null, lastLive = null, lastSettle = null, drill = null, replayIdx = 0;
 function loadState(){ try { const s = PE.migrate(JSON.parse(localStorage.getItem("pokerSimLive"))); if (s) return s; } catch(e){} return PE.newState(); }
 function saveState(){ try { localStorage.setItem("pokerSimLive", JSON.stringify(S)); } catch(e){} }
@@ -310,7 +317,7 @@ function progressLine(){
   const R = PE.RULES, n = S.window.length;
   if (S.level >= PE.LEVELS.length) return "You are at the top level.";
   const avg = n ? num(S.window.reduce((a,b) => a+b, 0) / n) : "0";
-  return `Level progress: ${n} of ${R.window} graded decisions, ${avg} bb given up on average. The next level opens at ${R.advanceLoss} bb or less over ${R.window}, plus a passed lesson set at this level (${S.drill >= S.level ? "done" : "still to do"}).`;
+  return `Level progress: ${n} of ${R.window} graded decisions, ${avg} bb given up on average. The next level opens at ${R.advanceLoss} bb or less over ${R.window}, plus a passed ${LESSON[PE.lessonOf(S)]} set at this level (${S.drill >= S.level ? "done" : "still to do"}).`;
 }
 function liveSummary(){
   if (mode !== "play" || H !== lastLive || !lastSettle) return "";
@@ -325,15 +332,62 @@ function drawBust(p){
   p.innerHTML = `<h2>Out of chips at this level</h2><p>You have ${num(S.chips)} chips, under ${PE.RULES.minStack} big blinds. Nothing is lost: pass a lesson set and the bankroll refills to ${PE.floorOf(S)} chips.</p><div class="quiz"><button id="tolessons">Go to lessons</button></div>`;
   $("tolessons").onclick = () => setMode("drill");
 }
-// ---- Lessons: a pot-odds drill that refills the bankroll ----
-function newDrill(){
+// ---- Lessons: pot odds and preflop ranges. A passed set refills the bankroll ----
+const LESSON = {odds:"pot odds", preflop:"preflop ranges"};
+const dayNo = () => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5; };
+const chartOf = id => RANGES.charts.find(c => c.id === id), oppOf = c => RANGES.opponents.find(o => o.id === c.opp);
+function gridHTML(c, hand){
+  const cells = RANGES.hands.map((h,i) => { const ev = c.ev[i], b = PE.bestOf(ev), near = Object.keys(ev).some(a => a !== b && PE.evLoss(ev, a, c.pot) === 0);
+    return `<span class="${b}${near ? " near" : ""}${h === hand ? " me" : ""}" title="${h}: ${b}${near ? " (close)" : ""}">${h}</span>`; }).join("");
+  const key = (c.kind === "open" ? [["#b8481f","raise"],["#1f6f8a","call"],["#242a31","fold"]] : [["#1f6f8a","call"],["#242a31","fold"]]).map(([x,t]) => `<span><i style="background:${x}"></i>${t}</span>`).join("");
+  return `<div class="grid" role="img" aria-label="Best action for all 169 starting hands">${cells}</div><div class="key">${key}<span>faded: too close to matter</span><span>s suited, o offsuit</span></div>`;
+}
+function spotText(c){
+  const o = oppOf(c), p = x => Math.round(x*100) + "%";
+  return c.kind === "open"
+    ? `You are first to act on the button: call 0.5 bb more, raise to 2.5, or fold. He plays ${p(o.plays)} of hands against a raise and re-raises with the best ${p(o.reraise)}. If you only call, ${o.attack ? `he raises to 3 with ${p(o.attack)} of hands` : "he never raises"}.`
+    : `You raised to 2.5 bb and he made it 7.5. It is <strong>5 bb</strong> to call into a <strong>10 bb</strong> pot. He re-raises with the best ${p(o.reraise)} of hands.`;
+}
+function lessonPicker(){ return `<div class="pick" role="group" aria-label="Choose a lesson">${Object.keys(LESSON).map(l => `<button data-l="${l}" aria-pressed="${drill.kind===l}">${cap(LESSON[l])}</button>`).join("")}</div>`; }
+function drawRange(p, foot, wire){
+  const d = drill, R = PE.RULES, key = d.spots[d.i], [id, hand] = key.split(":"), c = chartOf(id), ev = c.ev[RANGES.hands.indexOf(hand)], best = PE.bestOf(ev);
+  const cards = [hand[0] + "s", hand[1] + (hand[2] === "s" ? "s" : "h")];
+  let html = lessonPicker() + `<h2>Lesson: preflop &middot; ${d.i+1} of ${R.drillSize}</h2><p class="range">${esc(oppOf(c).name)}${S.srs[key] && !d.ans ? " &middot; review" : ""}</p><p>${spotText(c)}</p>`
+    + `<svg class="pair" viewBox="0 0 86 58" role="img" aria-label="Your hand: ${hand}">${cardSVG(cards[0],1,2,true)}${cardSVG(cards[1],45,2,true)}</svg>`;
+  if (!d.ans){
+    p.innerHTML = html + `<div class="quiz">${Object.keys(ev).map(a => `<button data-o="${a}">${a === "raise" ? "Raise to 2.5" : a === "call" ? "Call " + (c.kind === "open" ? "0.5" : "5") : "Fold"}</button>`).join("")}</div>` + foot;
+    p.querySelectorAll(".quiz button").forEach(b => b.onclick = () => {
+      const ok = b.dataset.o === best; d.ans = b.dataset.o; if (ok) d.right++;
+      S = {...S, srs: PE.review(S.srs, key, ok, dayNo())}; saveState(); render(); });
+    return wire();
+  }
+  const ok = d.ans === best, wait = S.srs[key][1] - dayNo(), eq = Math.round((ev.call + 5) / 15 * 100);
+  p.innerHTML = html + `<div class="verdict" style="color:${ok ? "var(--grn)" : "var(--red)"}">${ok ? "RIGHT" : "NOT THIS TIME"}: ${best.toUpperCase()}</div>`
+    + `<div class="quiz"><button id="nextspot">${d.i === R.drillSize-1 ? "See the score" : "Next spot"}</button></div>`
+    + `<p class="why">${c.kind === "open" ? PE.priceReason({evs:ev, best, foldPct:null}) : `${hand} wins about ${eq}% against that range, and the price needs 33%, so ${best === "call" ? "calling gains" : "calling loses"} about ${num(Math.abs(ev.call))} bb.`} ${ok ? `This spot comes back in ${wait} day${wait === 1 ? "" : "s"}.` : "This spot comes back in your next set."}</p>`
+    + gridHTML(c, hand) + `<p class="fb">These values assume no more chips go in later in the hand, which flatters weak hands a little.</p>` + foot;
+  $("nextspot").onclick = nextSpot; wire();
+}
+function nextSpot(){
+  const d = drill;
+  if (d.i === PE.RULES.drillSize - 1){ const out = PE.refill(S, d.right, today(), d.kind); S = out.state; saveState(); d.done = out; }
+  else { d.i++; d.ans = null; }
+  render();
+}
+function newDrill(kind){
   const r = PE.rng((Math.random()*4294967296)>>>0);
-  drill = {spots: Array.from({length:PE.RULES.drillSize}, () => PE.drillSpot(r)), i:0, right:0, ans:null, done:null};
+  if (kind === "preflop"){ drill = {kind, spots:PE.pickSet(DECK, S.srs, r, dayNo()), i:0, right:0, ans:null, done:null}; return; }
+  drill = {kind:"odds", spots: Array.from({length:PE.RULES.drillSize}, () => PE.drillSpot(r)), i:0, right:0, ans:null, done:null};
+}
+const chartBox = id => `<p class="fb">${spotText(chartOf(id))}</p>` + gridHTML(chartOf(id));
+function chartBrowser(){
+  const name = c => oppOf(c).name + (c.kind === "open" ? ": first to act" : ": he re-raised"), id = "table-open";
+  return `<label class="fb" for="which">Look at a chart</label><br><select id="which" style="font:inherit;min-height:44px;max-width:100%;background:#14181d;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:0 10px">${RANGES.charts.map(c => `<option value="${c.id}">${esc(name(c))}</option>`).join("")}</select><div id="chartbox">${chartBox(id)}</div>`;
 }
 function drawDrill(p){
   const R = PE.RULES, d = drill;
   const foot = `<p class="fb" style="margin-top:22px">${progressLine()} Play money only: chips are never sold and never paid out. Progress is kept on this device.</p><button class="reveal" id="reset">Reset progress</button>`;
-  const wire = () => { $("reset").onclick = () => { if (confirm("Start again at level 1 with " + R.startChips + " chips?")){ S = PE.newState(); lastLive = lastSettle = null; saveState(); newDrill(); render(); } }; };
+  const wire = () => { p.querySelectorAll(".pick [data-l]").forEach(b => b.onclick = () => { if (b.dataset.l !== d.kind){ newDrill(b.dataset.l); render(); } }); $("reset").onclick = () => { if (confirm("Start again at level 1 with " + R.startChips + " chips?")){ S = PE.newState(); lastLive = lastSettle = null; saveState(); newDrill(PE.lessonOf(S)); render(); } }; };
   if (d.done){
     const o = d.done, floor = PE.floorOf(S);
     const msg = {
@@ -341,13 +395,15 @@ function drawDrill(p){
       full: `Passed. Your bankroll (${num(S.chips)} chips) is already at this level's floor of ${floor} or above, so nothing was added.`,
       cap: `Passed, but today's ${R.refillsPerDay} refills are used. The bankroll can be refilled again tomorrow.`,
       score: `You need ${R.drillPass} to pass. Try another set.`}[o.why];
-    p.innerHTML = `<h2>Lesson set: ${d.right} of ${R.drillSize}</h2><p>${msg}</p><div class="quiz"><button id="again">Another set</button><button id="totable">Back to the table</button></div>` + foot;
-    $("again").onclick = () => { newDrill(); render(); };
+    p.innerHTML = lessonPicker() + `<h2>Lesson set: ${d.right} of ${R.drillSize}</h2><p>${msg}</p><div class="quiz"><button id="again">Another set</button><button id="totable">Back to the table</button></div>` + (d.kind === "preflop" ? chartBrowser() : "") + foot;
+    if ($("which")) $("which").onchange = e => { $("chartbox").innerHTML = chartBox(e.target.value); };
+    $("again").onclick = () => { newDrill(d.kind); render(); };
     $("totable").onclick = () => setMode("play");
     return wire();
   }
+  if (d.kind === "preflop") return drawRange(p, foot, wire);
   const sp = d.spots[d.i], need = sp.call / (sp.pot + sp.call);
-  let html = `<h2>Lesson: pot odds &middot; ${d.i+1} of ${R.drillSize}</h2><p class="range">Call when your equity is at least the price, c / (P + c). ${R.drillPass} right out of ${R.drillSize} refills a short bankroll to ${PE.floorOf(S)} chips.</p>`
+  let html = lessonPicker() + `<h2>Lesson: pot odds &middot; ${d.i+1} of ${R.drillSize}</h2><p class="range">Call when your equity is at least the price, c / (P + c). ${R.drillPass} right out of ${R.drillSize} refills a short bankroll to ${PE.floorOf(S)} chips.</p>`
     + `<p>The pot is <strong>${num(sp.pot)} bb</strong> after villain bets <strong>${num(sp.call)} bb</strong>. Your equity is <strong>${pct(sp.eq)}</strong>. What do you do?</p>`;
   if (!d.ans){
     p.innerHTML = html + `<div class="quiz"><button data-o="fold">Fold</button><button data-o="call">Call ${num(sp.call)}</button></div>` + foot;
@@ -361,17 +417,13 @@ function drawDrill(p){
     + `<div class="bar" style="margin-top:10px"><div class="fill" style="width:${sp.eq*100}%"></div><div class="mark" style="left:${need*100}%"><span>needed ${pct(need)}</span></div></div>`
     + `<p class="why">Your ${pct(sp.eq)} is ${sp.eq >= need ? "at or above" : "below"} the ${pct(need)} the price demands, so ${sp.answer === "call" ? "calling makes money" : "calling loses money"} over many hands. ${d.right} right so far.</p>`;
   p.innerHTML = html + foot;
-  $("nextspot").onclick = () => {
-    if (last){ const out = PE.refill(S, d.right, today()); S = out.state; saveState(); d.done = out; }
-    else { d.i++; d.ans = null; }
-    render();
-  };
+  $("nextspot").onclick = nextSpot;
   wire();
 }
 function setMode(m){
   stop(); mode = m; awaiting = false;
   if (m === "replay"){ load(replayIdx); return; }
-  if (m === "drill"){ if (!drill || drill.done) newDrill(); render(); return; }
+  if (m === "drill"){ if (!drill || drill.done) newDrill(PE.lessonOf(S)); render(); return; }
   if (S.live){ liveAdvance(); k = steps.length-1; saveState(); }
   else if (lastLive){ H = lastLive; steps = buildSteps(H); k = steps.length-1; }
   else return newLive();

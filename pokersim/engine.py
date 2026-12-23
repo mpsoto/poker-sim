@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from .cards import Deck, describe, evaluate, preflop_percentile
 from .equity import Range, equity_vs_range, exact_equity
-from .pricing import ev_loss, price_actions, reason, round2
+from .pricing import RERAISE, ev_loss, price_actions, reason, round2
 
 SB, BB = 0.5, 1.0
 STACK = 100.0
@@ -244,7 +244,7 @@ def play_hand(hand_id: int, seed: int, choices: list | None = None, stack: float
                 acted = {me}
                 if me == "villain":
                     if street == "preflop":
-                        vrange.top_pct = 0.10
+                        vrange.top_pct = RERAISE
                     else:
                         vrange.needs_piece = True
             else:
