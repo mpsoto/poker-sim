@@ -49,7 +49,7 @@ Levels gate both content and opponents:
 - Each level: short lesson, 20-50 drill spots scored by EV loss, then a mini session vs a matching villain.
 - Advance when EV loss per decision is under a threshold over a rolling window; spaced repetition brings back
   missed spots. The hindsight chart becomes the review screen after each session.
-- Shipped: the six levels with stakes, the rolling-window rule (20 graded decisions, 0.3 bb), and the level 1
+- Shipped: the six levels with stakes, the rolling-window rule (100 decisions, 0.1 bb, plus a passed lesson set), every action priced, and the level 1
   drill (equity given exactly, call or fold). Not yet: lessons for levels 2 to 6, opponents matched to the level,
   drills scored by EV loss, spaced repetition. Until then every level plays the same game at higher stakes.
 

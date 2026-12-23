@@ -69,7 +69,7 @@ def to_web(hand: dict) -> dict:
                        "evc": None if d.get("ev_call") is None else round(d["ev_call"], 2), "pot": d.get("pot"),
                        "call": d.get("to_call"), "rng": d.get("range_label", ""), "act": d["action"],
                        "why": d.get("reason", ""), "truth": r3(d["true_equity"]),
-                       **({"you": d["chosen"], "loss": d["ev_loss"]} if "chosen" in d else {})} for d in hand["decisions"]],
+                       **({"you": d["chosen"], "loss": d["ev_loss"], "evs": d["evs"]} if "chosen" in d else {})} for d in hand["decisions"]],
         "truth": [{"s": t["street"], "eq": r3(t["true_equity"])} for t in hand["street_truth"]],
         "result": dict(hand["result"]),
     }

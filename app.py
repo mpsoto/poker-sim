@@ -123,14 +123,16 @@ with t_how:
 - **Lessons** (`pokersim/lessons.py`): hands are scored for close calls (equity near the price) and for gaps
   between the estimate and the truth; the top ones are replayed.
 - **The table** (`web/`): the same engine ported to JavaScript, so it can deal new hands in the browser and,
-  built for offline use, on a phone. When you play, the engine stops at each of your decisions; your choice is
-  graded against the better of calling and folding, in big blinds of expected value given up.
+  built for offline use, on a phone. When you play, the engine stops at each of your decisions; every legal
+  action is priced against his range (`pokersim/pricing.py`), and your choice is graded by the expected value it gives
+  up against the best one.
 """
                 + f"""- **Play money** (`pokersim/bankroll.py`): you start with {RULES['startChips']} chips and sit down with up to
   {RULES['tableStack']} big blinds. Chips are never sold and never paid out. Under {RULES['minStack']} big blinds you
   cannot sit down; {RULES['drillPass']} right out of {RULES['drillSize']} in a pot-odds lesson refills the bankroll to
   one table stack, at most {RULES['refillsPerDay']} times a day. The next level opens when your last {RULES['window']}
-  graded decisions gave up {RULES['advanceLoss']} big blinds or less each on average.
+  decisions gave up {RULES['advanceLoss']} big blinds or less each on average and you have passed a lesson set at your
+  current level.
 - **Levels and stakes**: {'; '.join(f"{l['n']}. {l['name']} ({l['bb']} chips a big blind)" for l in LEVELS)}.
   Today the levels change the stakes only; lessons and opponents for levels 2 to 6 are still to come.
 """

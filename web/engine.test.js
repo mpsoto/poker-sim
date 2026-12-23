@@ -69,23 +69,20 @@ test("live hand pauses at each hero decision and shows nothing of villain's card
   }
 });
 
-test("choosing what the math says replays the bot's hand and loses no expected value", () => {
+test("repeating the bot's choices replays its hand; the best-priced action never loses expected value", () => {
   for (let s = 1; s <= 25; s++) {
     const bot = E.playHand(s, s * 7 + 1), live = E.playHand(s, s * 7 + 1, { choices: heroActs(bot) });
     assert.deepStrictEqual(live.events, bot.events);
     assert.deepStrictEqual(live.result, bot.result);
-    assert.ok(live.decisions.every(d => d.you === d.act && (d.loss === 0 || d.loss === null)));
+    assert.ok(live.decisions.every(d => d.loss >= 0 && (d.you !== d.act || d.loss === 0)));
     assert.ok(!("live" in bot) && bot.decisions.every(d => !("you" in d)));
   }
 });
 
 test("mistakes are priced, illegal actions refused, short stacks respected", () => {
-  assert.strictEqual(E.evLoss(null, "check"), null);
-  assert.strictEqual(E.evLoss(2.5, "fold"), 2.5);       // folded a profitable call
-  assert.strictEqual(E.evLoss(2.5, "call"), 0);
-  assert.strictEqual(E.evLoss(-1.25, "call"), 1.25);    // called without the price
-  assert.strictEqual(E.evLoss(-1.25, "raise"), 1.25);   // a raise is graded as a call
-  assert.strictEqual(E.evLoss(-1.25, "fold"), 0);
+  const evs = { fold: 0, call: 2.5, raise: 4 };
+  assert.deepStrictEqual(Object.keys(evs).map(a => E.evLoss(evs, a, 10)), [4, 1.5, 0]);
+  assert.strictEqual(E.evLoss({ check: 1, bet: 1.15 }, "check", 10), 0);   // within 2% of the pot: a tie
   assert.throws(() => E.playHand(1, 42, { choices: ["check"] }), /not allowed/);
   let lost = 0;
   for (let s = 1; s <= 40; s++) {
@@ -104,12 +101,14 @@ test("bankroll: stakes, bust, level up and capped refills", () => {
   s = E.settle(s, -100, [1.5]).state;
   assert.deepStrictEqual([s.chips, s.hands, s.window], [200, 1, [1.5]]);
   assert.strictEqual(E.settle(s, -150, []).state.chips, 0);                // never below zero
-  let up = E.settle({ ...s, chips: 50, window: Array(18).fill(0.1) }, 0, [0.1]);
-  assert.ok(!up.leveled && up.state.window.length === 19);                 // not enough graded decisions yet
-  up = E.settle({ ...s, chips: 50, window: Array(20).fill(0.3) }, 0, [0.3]);
+  s.drill = 1;
+  let up = E.settle({ ...s, chips: 50, window: Array(98).fill(0.1) }, 0, [0.1]);
+  assert.ok(!up.leveled && up.state.window.length === 99);                 // not enough graded decisions yet
+  assert.ok(!E.settle({ ...s, drill: 0, window: Array(100).fill(0) }, 0, [0]).leveled);  // no lesson set passed yet
+  up = E.settle({ ...s, chips: 50, window: Array(100).fill(0) }, 0, [0]);
   assert.ok(up.leveled && up.state.level === 2 && up.state.window.length === 0 && up.state.chips === 400);
-  assert.ok(!E.settle({ ...s, window: Array(20).fill(0.31) }, 0, [0.31]).leveled);
-  assert.ok(!E.settle({ ...s, level: 6, window: Array(20).fill(0) }, 0, [0]).leveled);   // top level
+  assert.ok(!E.settle({ ...s, window: Array(100).fill(0.11) }, 0, [0.11]).leveled);
+  assert.ok(!E.settle({ ...s, level: 6, drill: 6, window: Array(100).fill(0) }, 0, [0]).leveled);   // top level
   const broke = { ...E.newState(), chips: 10 };
   assert.strictEqual(E.refill(broke, 7, "2026-12-15").why, "score");
   assert.strictEqual(E.refill(E.newState(), 10, "2026-12-15").why, "full");
@@ -126,4 +125,35 @@ test("drill spots have one right answer by pot odds", () => {
     assert.ok(d.call > 0 && d.eq >= 0.05 && d.eq <= 0.95 && Math.abs(d.eq - need) >= 0.03);
     assert.strictEqual(d.answer, d.eq >= need ? "call" : "fold");
   }
+});
+
+// The old rule let these reach the top level. A lesson set counts as passed, so only the grading stops them.
+const PASSIVE = { "never folds or bets": o => o.includes("call") ? "call" : "check",
+  "folds to every bet": (o, r) => r.view.s === "preflop" && r.view.call === 0.5 ? "call" : o.includes("check") ? "check" : "fold" };
+for (const [name, pick] of Object.entries(PASSIVE)) test(`a player who ${name} does not level up`, () => {
+  let s = { ...E.newState(), drill: 6 };
+  for (let i = 1; i <= 120; i++) {
+    const h = playOut(i, i * 7919, pick), out = E.settle({ ...s, chips: 1e6 }, h.result.hero_net, h.decisions.map(d => d.loss));
+    assert.ok(!out.leveled, `hand ${i}`); s = out.state;
+  }
+  assert.strictEqual(s.window.length, E.RULES.window);
+});
+
+test("playing the best-priced action levels up", () => {
+  let s = { ...E.newState(), drill: 6 }, i = 0;
+  while (s.level === 1 && i++ < 80) {
+    const h = playOut(i, i * 7919, (o, r) => {
+      const probe = E.playHand(i, i * 7919, { choices: r.events.filter(e => e.a === "hero").map(e => e.act).concat(o[0]) });
+      return probe.decisions[r.decisions.length].act;
+    });
+    s = E.settle(s, 0, h.decisions.map(d => d.loss)).state;
+  }
+  assert.strictEqual(s.level, 2);
+});
+
+test("progress saved under the old grading keeps its level and chips", () => {
+  const old = { v: 1, level: 3, chips: 900, window: [0, 0], hands: 9, refills: { day: "", n: 0 }, live: null };
+  assert.deepStrictEqual(E.migrate(old), { ...old, v: 2, window: [], drill: 0 });
+  assert.strictEqual(E.migrate(null), null);
+  assert.strictEqual(E.migrate({ v: 1, level: 9 }), null);
 });

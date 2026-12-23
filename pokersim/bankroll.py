@@ -2,7 +2,8 @@
 a test runs both and compares them.
 
 One currency, never sold and never redeemable. A state is a plain dict so it reads the same in both languages:
-    {"v": 1, "level": 1, "chips": 400, "window": [...], "hands": 0, "refills": {"day": "", "n": 0}, "live": None}
+    {"v": 2, "level": 1, "chips": 400, "window": [...], "hands": 0, "refills": {"day": "", "n": 0}, "live": None, "drill": 0}
+drill is the highest level at which a lesson set has been passed.
 """
 from __future__ import annotations
 
@@ -16,13 +17,13 @@ LEVELS = (
     {"n": 3, "name": "Equity against ranges", "bb": 10}, {"n": 4, "name": "Bet sizing", "bb": 20},
     {"n": 5, "name": "Range construction", "bb": 50}, {"n": 6, "name": "Exploitation", "bb": 100},
 )
-RULES = {"startChips": 400, "tableStack": 100, "minStack": 10, "window": 20, "advanceLoss": 0.3, "drillSize": 10,
+RULES = {"startChips": 400, "tableStack": 100, "minStack": 10, "window": 100, "advanceLoss": 0.1, "drillSize": 10,
          "drillPass": 8, "refillsPerDay": 3}
 
 
 def new_state() -> dict:
-    return {"v": 1, "level": 1, "chips": RULES["startChips"], "window": [], "hands": 0,
-            "refills": {"day": "", "n": 0}, "live": None}
+    return {"v": 2, "level": 1, "chips": RULES["startChips"], "window": [], "hands": 0,
+            "refills": {"day": "", "n": 0}, "live": None, "drill": 0}
 
 
 def level_of(s: dict) -> dict:
@@ -42,11 +43,11 @@ def hand_stack(s: dict) -> float:
 
 def settle(s: dict, hero_net: float, losses: list) -> dict:
     """After a hand: move the chips, remember the graded decisions, and go up a level when the last `window` of
-    them lost `advanceLoss` big blinds or less each on average. Returns {"state", "leveled"}."""
+    them lost `advanceLoss` big blinds or less each on average and a lesson set was passed at this level. Returns {"state", "leveled"}."""
     state = {**s, "chips": round2(max(0, s["chips"] + hero_net * level_of(s)["bb"])),
              "window": (list(s["window"]) + list(losses))[-RULES["window"]:], "hands": s["hands"] + 1, "live": None}
     leveled = False
-    if (state["level"] < len(LEVELS) and len(state["window"]) == RULES["window"]
+    if (state["level"] < len(LEVELS) and state["drill"] >= state["level"] and len(state["window"]) == RULES["window"]
             and sum(state["window"], 0.0) / RULES["window"] <= RULES["advanceLoss"]):
         state["level"] += 1
         state["window"] = []
@@ -76,11 +77,13 @@ def drill_spot(rng) -> dict:
 
 
 def refill(s: dict, correct: int, day: str) -> dict:
-    """A passed drill set refills the bankroll to the level's floor, a limited number of times a day.
+    """A passed drill set counts towards the next level, and refills the bankroll to the level's floor a limited
+    number of times a day.
     Returns {"state", "ok", "why"}; why is "score", "full", "cap" or ""."""
     n = s["refills"]["n"] if s["refills"]["day"] == day else 0
     if correct < RULES["drillPass"]:
         return {"state": s, "ok": False, "why": "score"}
+    s = {**s, "drill": s["level"]}
     if s["chips"] >= floor_of(s):
         return {"state": s, "ok": False, "why": "full"}
     if n >= RULES["refillsPerDay"]:

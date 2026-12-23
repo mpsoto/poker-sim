@@ -64,7 +64,7 @@ body.notable .panel{border:0;padding:0;min-height:0}
   <p class="sub">Step through a simulated hand. At each of your decisions, make your call first, then see the math: equity against his range, the price the pot offers, and what was really true.</p>
   <div class="hands" id="hands" role="group" aria-label="Choose a hand"></div>
   <button id="deal" class="dealbtn">Deal a new hand</button>
-  <p class="sub" style="font-size:13px;margin-top:6px">The first five hands come from a 200-hand simulated session against a rule-based opponent; new hands are simulated in your browser. Hands you play yourself are added to the front.</p>
+  <p class="sub" style="font-size:13px;margin-top:6px">The first five hands come from a 200-hand simulated session against a rule-based opponent; new hands are simulated in your browser. The bot here follows a simpler rule than the one that grades you in Play, so it folds some weak buttons and calls where Play may prefer a raise. Hands you play yourself are added to the front.</p>
   </div>
 </header>
 
@@ -96,6 +96,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;pad
 .quiz{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 .quiz button{min-height:48px;min-width:84px;flex:1;max-width:200px;border-radius:10px;border:1px solid var(--blue);background:#10202a;padding:0 16px}
 .fb{font-size:15px;color:var(--mute)}
+.evs{border-collapse:collapse;margin:10px 0;font-size:15px}.evs td{padding:3px 18px 3px 0}.evs td+td{text-align:right;font-variant-numeric:tabular-nums}.evs .best{color:var(--grn)}.evs i{color:var(--mute);font-size:13px}
 .reveal{background:none;border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 14px;font-size:15px}
 .idle{color:var(--mute)}
 .idle strong{color:var(--ink)}
@@ -142,7 +143,7 @@ const pct = x => Math.round(x*100) + "%";
 const PE = PokerEngine, cap = w => w[0].toUpperCase() + w.slice(1), num = x => String(+(+x).toFixed(2));
 let H, steps, k = 0, timer = null, answered = {};
 let mode = "__MODE__", S, awaiting = false, liveTimer = null, lastLive = null, lastSettle = null, drill = null, replayIdx = 0;
-function loadState(){ try { const s = JSON.parse(localStorage.getItem("pokerSimLive")); if (s && s.v === 1 && PE.LEVELS[s.level-1]) return s; } catch(e){} return PE.newState(); }
+function loadState(){ try { const s = PE.migrate(JSON.parse(localStorage.getItem("pokerSimLive"))); if (s) return s; } catch(e){} return PE.newState(); }
 function saveState(){ try { localStorage.setItem("pokerSimLive", JSON.stringify(S)); } catch(e){} }
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + (d.getMonth()+1) + "-" + d.getDate(); };
 S = loadState();
@@ -249,6 +250,7 @@ function drawPanel(){
       fb = `<p class="fb">You chose <strong>${esc(ans)}</strong>: ${same ? "same as the math." : "the math says " + esc(d.act) + "."}${cost}</p>`;
     }
     const going = awaiting && mode==="play";
+    if (d.evs) html += `<table class="evs" aria-label="Expected value of each action">${Object.entries(d.evs).sort((a,b) => b[1]-a[1]).map(([a,x]) => `<tr${a===d.act ? ' class="best"' : ""}><td>${cap(a)}${a===d.you ? " <i>your choice</i>" : ""}</td><td>${x>0?"+":""}${x.toFixed(2)} bb</td></tr>`).join("")}</table>`;
     // while a live hand is being played the verdict on your choice and Continue come first, in thumb reach
     html = (going ? head + fb.replace('class="fb"', 'class="why"') + `<div class="quiz"><button id="cont">Continue</button></div>` + html.slice(head.length) : html)
       + `<div class="verdict">${word.toUpperCase()}</div><p class="why">${esc(d.why)}</p>` + (going ? "" : fb);
@@ -308,7 +310,7 @@ function progressLine(){
   const R = PE.RULES, n = S.window.length;
   if (S.level >= PE.LEVELS.length) return "You are at the top level.";
   const avg = n ? num(S.window.reduce((a,b) => a+b, 0) / n) : "0";
-  return `Level progress: ${n} of ${R.window} graded decisions, ${avg} bb given up on average. The next level opens at ${R.advanceLoss} bb or less over ${R.window}.`;
+  return `Level progress: ${n} of ${R.window} graded decisions, ${avg} bb given up on average. The next level opens at ${R.advanceLoss} bb or less over ${R.window}, plus a passed lesson set at this level (${S.drill >= S.level ? "done" : "still to do"}).`;
 }
 function liveSummary(){
   if (mode !== "play" || H !== lastLive || !lastSettle) return "";

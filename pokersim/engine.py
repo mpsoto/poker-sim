@@ -7,12 +7,12 @@ replay can compare "what the math said" with "what was really going on".
 """
 from __future__ import annotations
 
-import math as _math
 import random
 from dataclasses import dataclass
 
 from .cards import Deck, describe, evaluate, preflop_percentile
 from .equity import Range, equity_vs_range, exact_equity
+from .pricing import ev_loss, price_actions, reason, round2
 
 SB, BB = 0.5, 1.0
 STACK = 100.0
@@ -155,22 +155,11 @@ def size_for(action: str, v: View) -> float:
     return min(r1(v.opp_bet * 3), v.my_bet + v.stack)
 
 
-def round2(x: float) -> float:
-    return _math.floor(x * 100 + 0.5) / 100  # rounds halves up, as the JavaScript engine does
-
-
-def ev_loss(ev_call, action: str):
-    """Expected big blinds given up against the better of calling and folding. None when no bet is priced
-    (a check, a bet, the first raise before the flop). A raise is graded as a call: fold equity is not modelled."""
-    if ev_call is None:
-        return None
-    return round2(max(0, ev_call) - (0 if action == "fold" else ev_call))
-
-
 def play_hand(hand_id: int, seed: int, choices: list | None = None, stack: float = STACK) -> dict:
     """Play one hand. With `choices` (the hero's actions so far, in order) the hero bot still works out the math at
-    every hero decision, so the same seed deals the same hand, but the action taken is the hero's. When the choices
-    run out the function returns dict(pending=True, view=...) with what the hero can see and no villain cards.
+    every hero decision, so the same seed deals the same hand, but the action taken is the hero's, priced
+    by `pricing.price_actions`. When the choices run out the function returns dict(pending=True, view=...) with what
+    the hero can see and no villain cards.
     `stack` is both stacks in big blinds."""
     live, n_hero = choices is not None, 0
     STACK = stack
@@ -226,7 +215,11 @@ def play_hand(hand_id: int, seed: int, choices: list | None = None, stack: float
                 n_hero += 1
                 if action not in legal:
                     raise ValueError(f"{action} is not allowed here: {', '.join(legal)}")
-                mine = dict(chosen=action, ev_loss=ev_loss(math.get("ev_call"), action))
+                p = price_actions(view, [(a, size_for(a, view)) for a in legal])
+                evs, advice = p["evs"], p["best"]  # the graded numbers replace the bot's quick estimate
+                math.update(equity=p["equity"], ev_call=evs.get("call"), reason=reason(p))
+                mine = dict(chosen=action, ev_loss=ev_loss(evs, action, pot_now + view.to_call),
+                            evs={a: round2(x) for a, x in evs.items()})
                 to = size_for(action, view)
             to = min(to, bets[me] + stacks[me]) if action not in ("fold",) else 0
             ev = dict(street=street, actor=me, action=action, to=to, pot_before=pot_now,

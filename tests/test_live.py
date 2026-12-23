@@ -9,7 +9,9 @@ from pathlib import Path
 import pytest
 
 from pokersim import bankroll as B
-from pokersim.engine import ev_loss, play_hand
+from pokersim.engine import View, legal_actions, play_hand, size_for
+from pokersim.equity import Range
+from pokersim.pricing import ev_loss, price_actions, reason
 from pokersim.session import to_web
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,15 +56,60 @@ def test_following_the_math_replays_the_bot_hand():
         bot = play_hand(s, s * 7 + 1)
         live = play_hand(s, s * 7 + 1, hero_acts(bot))
         assert live["events"] == bot["events"] and live["result"] == bot["result"]
-        assert all(d["chosen"] == d["action"] and d["ev_loss"] in (0, None) for d in live["decisions"])
+        assert all(d["ev_loss"] >= 0 and (d["chosen"] != d["action"] or d["ev_loss"] == 0) for d in live["decisions"])
         assert "live" not in bot and all("chosen" not in d for d in bot["decisions"])
         assert "you" not in to_web(bot)["decisions"][0] and "live" not in to_web(bot)
 
 
+VIEWS = [
+    # street, hole, board, pot, to_call, my_bet, opp_bet, stack, can_raise, range
+    ("preflop", ["7c", "2d"], [], 1.5, 0.5, 0.5, 1, 99.5, True, (1.0, False)),
+    ("preflop", ["Ah", "Ks"], [], 10, 5, 2.5, 7.5, 97.5, True, (0.10, False)),
+    ("flop", ["Ah", "Kh"], ["Ks", "7d", "2c"], 5, 0, 0, 0, 97.5, True, (0.55, False)),
+    ("flop", ["9h", "8h"], ["7h", "6h", "2c"], 8.5, 3.5, 0, 3.5, 97.5, True, (0.55, True)),
+    ("turn", ["Qh", "Jd"], ["Ks", "7d", "2c", "2d"], 20, 8, 0, 8, 80, True, (0.55, True)),
+    ("river", ["Ah", "Ad"], ["Ks", "7d", "2c", "2d", "9s"], 20, 0, 0, 0, 80, True, (0.55, False)),
+    ("river", ["4h", "3d"], ["Ks", "7d", "2c", "2d", "9s"], 30, 10, 0, 10, 12, True, (0.55, True)),
+]
+
+
+def price(row):
+    v = View(*row[:-1], Range(*row[-1]))
+    return price_actions(v, [(a, size_for(a, v)) for a in legal_actions(v)])
+
+
+def test_pricing_rewards_betting_strength_and_folding_air():
+    p = [price(r) for r in VIEWS]
+    assert p[2]["best"] == "bet" and p[5]["best"] == "bet"             # strong hands: checking gives something up
+    assert ev_loss(p[5]["evs"], "check", 20) > 1
+    assert p[6]["best"] == "fold" and p[6]["evs"]["call"] < -5         # no pair on the river facing a bet
+    assert all(set(x["evs"]) >= {"fold"} or set(x["evs"]) == {"check", "bet"} for x in p)
+
+
+PRICE_JS = """
+const E = require("./web/engine.js");
+const rows = JSON.parse(require("fs").readFileSync(0, "utf8"));
+console.log(JSON.stringify(rows.map(([street, hole, board, pot, toCall, myBet, oppBet, stack, canRaise, [top, piece]]) => {
+  const p = E.priceActions({ street, hole, board, pot, toCall, myBet, oppBet, stack, canRaise, range: { top, piece } });
+  return { ...p, why: E.priceReason(p) };
+})));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_pricing_matches_the_javascript_engine():
+    run = subprocess.run(["node", "-e", PRICE_JS], input=json.dumps(VIEWS), cwd=ROOT, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    for row, js in zip(VIEWS, json.loads(run.stdout)):
+        py = price(row)
+        assert js["best"] == py["best"] and js["why"] == reason(py) and js["eq"] == pytest.approx(py["equity"], abs=1e-9)
+        assert js["evs"] == pytest.approx(py["evs"], abs=1e-9), row
+
+
 def test_mistakes_priced_illegal_refused_short_stacks():
-    assert ev_loss(None, "check") is None
-    assert ev_loss(2.5, "fold") == 2.5 and ev_loss(2.5, "call") == 0
-    assert ev_loss(-1.25, "call") == 1.25 and ev_loss(-1.25, "raise") == 1.25 and ev_loss(-1.25, "fold") == 0
+    evs = {"fold": 0, "call": 2.5, "raise": 4}
+    assert [ev_loss(evs, a, 10) for a in evs] == [4, 1.5, 0]
+    assert ev_loss({"check": 1.0, "bet": 1.15}, "check", 10) == 0    # within 2% of the pot: a tie
     with pytest.raises(ValueError, match="not allowed"):
         play_hand(1, 42, ["check"])
     lost = 0.0
@@ -80,12 +127,16 @@ def test_bankroll_rules():
     s = B.settle(s, -100, [1.5])["state"]
     assert (s["chips"], s["hands"], s["window"]) == (200, 1, [1.5])
     assert B.settle(s, -150, [])["state"]["chips"] == 0
-    assert not B.settle({**s, "window": [0.1] * 18}, 0, [0.1])["leveled"]
-    up = B.settle({**s, "chips": 50, "window": [0.3] * 20}, 0, [0.3])
+    s["drill"] = 1
+    assert not B.settle({**s, "window": [0.1] * 98}, 0, [0.1])["leveled"]
+    assert not B.settle({**s, "drill": 0, "window": [0] * 100}, 0, [0])["leveled"]    # no lesson set passed yet
+    up = B.settle({**s, "chips": 50, "window": [0] * 100}, 0, [0])
     assert up["leveled"] and up["state"]["level"] == 2 and up["state"]["window"] == [] and up["state"]["chips"] == 400
-    assert not B.settle({**s, "window": [0.31] * 20}, 0, [0.31])["leveled"]
-    assert not B.settle({**s, "level": 6, "window": [0] * 20}, 0, [0])["leveled"]
+    assert not B.settle({**s, "window": [0.11] * 100}, 0, [0.11])["leveled"]
+    assert not B.settle({**s, "level": 6, "drill": 6, "window": [0] * 100}, 0, [0])["leveled"]
     broke = {**B.new_state(), "chips": 10}
+    assert B.refill(B.new_state(), 10, "2026-12-15")["state"]["drill"] == 1    # counts even when nothing is added
+    assert B.refill(broke, 7, "2026-12-15")["state"]["drill"] == 0
     assert B.refill(broke, 7, "2026-12-15")["why"] == "score" and B.refill(B.new_state(), 10, "2026-12-15")["why"] == "full"
     b = broke
     for i in (1, 2, 3):
@@ -108,7 +159,7 @@ const cases = JSON.parse(require("fs").readFileSync(0, "utf8"));
 const out = { levels: E.LEVELS, rules: E.RULES, state: E.newState(), rows: cases.map(c => {
   const s = { ...E.newState(), ...c.state };
   return { stack: E.handStack(s), floor: E.floorOf(s), settle: E.settle(s, c.net, c.losses), refill: E.refill(s, c.correct, c.day),
-           answer: E.drillAnswer(c.pot, c.call, c.eq), loss: E.evLoss(c.evc, c.act) };
+           answer: E.drillAnswer(c.pot, c.call, c.eq), loss: E.evLoss(c.evs, c.act, c.pot) };
 }) };
 console.log(JSON.stringify(out));
 """
@@ -122,12 +173,13 @@ def test_bankroll_rules_match_the_javascript_engine():
         level = rng.randint(1, 6)
         cases.append({
             "state": {"level": level, "chips": rng.choice([0, 7.5, 19, 61, 199.5, 400, 2500, 12000.25]),
-                      "window": [round(rng.choice([0, 0, 0.1, 0.3, 0.6, 2.75]), 2) for _ in range(rng.choice([0, 5, 19, 20]))],
+                      "window": [round(rng.choice([0, 0, 0, 0, 0, 0.1, 0.6]), 2) for _ in range(rng.choice([0, 5, 99, 100]))],
+                      "drill": rng.randint(0, 6),
                       "hands": rng.randint(0, 50), "refills": {"day": rng.choice(["", "2026-12-15"]), "n": rng.randint(0, 4)}},
             "net": rng.choice([-100, -37.5, -0.5, 0, 1.25, 42, 100]), "losses": [rng.choice([0, 0.05, 1.2])] * rng.randint(0, 3),
             "correct": rng.randint(5, 10), "day": "2026-12-15",
             "pot": rng.choice([4.5, 9, 16, 30]), "call": rng.choice([1.5, 3, 8, 30]), "eq": round(rng.random(), 2),
-            "evc": rng.choice([None, round(rng.uniform(-9, 9), 4)]), "act": rng.choice(["fold", "call", "raise"])})
+            "evs": {"fold": 0, "call": round(rng.uniform(-9, 9), 4), "raise": round(rng.uniform(-9, 9), 4)}, "act": rng.choice(["fold", "call", "raise"])})
     run = subprocess.run(["node", "-e", JS], input=json.dumps(cases), cwd=ROOT, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     js = json.loads(run.stdout)
@@ -136,5 +188,5 @@ def test_bankroll_rules_match_the_javascript_engine():
         s = {**B.new_state(), **c["state"]}
         mine = {"stack": B.hand_stack(s), "floor": B.floor_of(s), "settle": B.settle(s, c["net"], c["losses"]),
                 "refill": B.refill(s, c["correct"], c["day"]), "answer": B.drill_answer(c["pot"], c["call"], c["eq"]),
-                "loss": ev_loss(c["evc"], c["act"])}
+                "loss": ev_loss(c["evs"], c["act"], c["pot"])}
         assert mine == row, c
