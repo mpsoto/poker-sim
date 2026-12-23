@@ -2,6 +2,7 @@
 the same rules in Python and in JavaScript."""
 import json
 import random
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -192,3 +193,18 @@ def test_bankroll_rules_match_the_javascript_engine():
                 "refill": B.refill(s, c["correct"], c["day"]), "answer": B.drill_answer(c["pot"], c["call"], c["eq"]),
                 "loss": ev_loss(c["evs"], c["act"], c["pot"])}
         assert mine == row, c
+
+
+def test_replay_offers_a_call_against_a_preflop_reraise():
+    """The replay quiz must offer the action the math recommends."""
+    html = (ROOT / "web" / "template.html").read_text()
+    fn = re.search(r"^function options\(d\)\{.*?^\}", html, re.S | re.M).group(0)
+    js = fn + """
+      const E = require(process.argv[1]), bad = []; let reraised = 0;
+      for (let i = 0; i < 150; i++) for (const d of E.playHand(i, i * 7919 + 1).decisions) {
+        if (d.s === "preflop" && d.call > 0.5) reraised++;
+        if (!options(d).includes(d.act)) bad.push([i, d.s, d.act]);
+      }
+      console.log(JSON.stringify({reraised, bad}));"""
+    out = json.loads(subprocess.run(["node", "-e", js, str(ROOT / "web" / "engine.js")], capture_output=True, text=True, check=True).stdout)
+    assert out["reraised"] > 0 and out["bad"] == []
