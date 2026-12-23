@@ -218,7 +218,7 @@ function drawTable(st){
 function tex(s){ try { return katex.renderToString(s, {throwOnError:false}); } catch(e){ return esc(s); } }
 
 function options(d){
-  if (d.s==="preflop") return ["fold","raise"];
+  if (d.s==="preflop" && d.call <= 0.5) return ["fold","raise"];   // opening the pot; facing a re-raise he may also call
   return d.call > 0 ? ["fold","call","raise"] : ["check","bet"];
 }
 
@@ -424,7 +424,10 @@ function setMode(m){
   stop(); mode = m; awaiting = false;
   if (m === "replay"){ load(replayIdx); return; }
   if (m === "drill"){ if (!drill || drill.done) newDrill(PE.lessonOf(S)); render(); return; }
-  if (S.live){ liveAdvance(); k = steps.length-1; saveState(); }
+  if (S.live){
+    try { liveAdvance(); k = steps.length-1; saveState(); }
+    catch(e){ S = {...S, live:null}; saveState(); return newLive(); }   // saved by an older engine and no longer playable: keep the chips, deal again
+  }
   else if (lastLive){ H = lastLive; steps = buildSteps(H); k = steps.length-1; }
   else return newLive();
   render();
